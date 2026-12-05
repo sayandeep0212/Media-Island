@@ -1,0 +1,356 @@
+import fs from "fs";
+import http from "http";
+import os from "os";
+import path from "path";
+import { WebSocketServer, WebSocket } from "ws";
+import { RemoteCommandSchema, type RemoteCommand } from "../shared/protocol";
+import type { AppLogger } from "./logger";
+import type { MediaCoordinator } from "./media/coordinator";
+import type { DropStore, MAX_DROP_BYTES } from "./modules/drop-store";
+import type { SecurityManager } from "./security";
+import type { SettingsStore } from "./settings";
+
+const WS_PORT = 47890;
+
+export function getLanAddress(): string {
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === "IPv4" && !entry.internal) {
+        return entry.address;
+      }
+    }
+  }
+  return "127.0.0.1";
+}
+
+export interface LanServerDeps {
+  mobileDir: string;
+  stickersCatalogPath: string;
+  settingsStore: SettingsStore;
+  security: SecurityManager;
+  mediaCoordinator: MediaCoordinator;
+  dropStore: DropStore;
+  logger: AppLogger;
+  onRemoteCommand: (cmd: RemoteCommand) => void;
+  getFullSyncState: () => Record<string, unknown>;
+}
+
+export class LanServer {
+  private httpServer: http.Server | null = null;
+  private wss: WebSocketServer | null = null;
+  private wsClients = new Set<WebSocket>();
+  private extensionClients = new Set<WebSocket>();
+  private lastBroadcastJson = "";
+
+  constructor(private readonly deps: LanServerDeps) {}
+
+  getPort(): number {
+    return WS_PORT;
+  }
+
+  getLanUrl(): string {
+    return `http://${getLanAddress()}:${WS_PORT}`;
+  }
+
+  start(): void {
+    if (this.httpServer) return;
+
+    this.httpServer = http.createServer((req, res) => {
+      this.handleHttp(req, res).catch((err) => {
+        this.deps.logger.error("http", "Request failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Internal server error" }));
+        }
+      });
+    });
+
+    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss.on("connection", (ws, req) => {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const isExt = url.searchParams.get("client") === "extension";
+
+      if (isExt) {
+        this.extensionClients.add(ws);
+        ws.on("message", (raw) => this.handleExtensionMessage(raw.toString()));
+        ws.on("close", () => this.extensionClients.delete(ws));
+        return;
+      }
+
+      this.wsClients.add(ws);
+      const helloPayload = JSON.stringify({
+        type: "state",
+        ...this.deps.getFullSyncState(),
+      });
+      ws.send(helloPayload);
+
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+          if (msg.type === "ext_media") {
+            this.deps.mediaCoordinator.ingestExtensionState(msg as any);
+            return;
+          }
+          if (msg.type === "pair" && typeof msg.deviceId === "string" && typeof msg.room === "string") {
+            const pairRes = this.deps.security.pairDevice(
+              msg.deviceId,
+              String(msg.label || "Phone"),
+              msg.room
+            );
+            ws.send(JSON.stringify({ type: "pair_result", ...pairRes }));
+            return;
+          }
+          const parsed = RemoteCommandSchema.safeParse(msg);
+          if (!parsed.success) {
+            ws.send(JSON.stringify({ type: "error", error: "Invalid command schema" }));
+            return;
+          }
+          const cmd = parsed.data;
+          const room = typeof msg.room === "string" ? msg.room : this.deps.settingsStore.get().roomCode;
+          const auth = this.deps.security.verifyDevice(
+            cmd.deviceId || "lan-client",
+            cmd.token,
+            room
+          );
+          if (!auth.ok) {
+            ws.send(JSON.stringify({ type: "error", error: auth.reason || "unauthorized" }));
+            return;
+          }
+          if (!this.deps.security.checkRateLimit(cmd.deviceId || "lan")) {
+            ws.send(JSON.stringify({ type: "error", error: "rate_limited" }));
+            return;
+          }
+          this.deps.onRemoteCommand(cmd);
+        } catch {
+          // ignore malformed WS frames
+        }
+      });
+
+      ws.on("close", () => this.wsClients.delete(ws));
+    });
+
+    this.httpServer.on("error", (err) => {
+      this.deps.logger.warn("http", "LAN server listen error", { error: err.message });
+    });
+
+    this.httpServer.listen(WS_PORT, "0.0.0.0", () => {
+      this.deps.logger.info("http", `LAN server listening at ${this.getLanUrl()}`);
+    });
+  }
+
+  stop(): void {
+    for (const c of this.wsClients) {
+      try {
+        c.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.wsClients.clear();
+    this.extensionClients.clear();
+    if (this.wss) {
+      this.wss.close();
+      this.wss = null;
+    }
+    if (this.httpServer) {
+      this.httpServer.close();
+      this.httpServer = null;
+    }
+  }
+
+  broadcastState(state: Record<string, unknown>): void {
+    if (this.wsClients.size === 0) return;
+    const payload = JSON.stringify({ type: "state", ...state });
+    if (payload === this.lastBroadcastJson) return;
+    this.lastBroadcastJson = payload;
+    for (const ws of this.wsClients) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
+    }
+  }
+
+  broadcastFft(bands: number[]): void {
+    if (this.wsClients.size === 0) return;
+    const payload = JSON.stringify({ type: "fft", bands });
+    for (const ws of this.wsClients) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
+    }
+  }
+
+  sendExtensionCommand(cmd: { cmd: string; value?: unknown }): void {
+    const payload = JSON.stringify({ action: cmd.cmd, value: cmd.value });
+    for (const ws of this.extensionClients) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(payload);
+    }
+  }
+
+  private handleExtensionMessage(raw: string): void {
+    try {
+      const msg = JSON.parse(raw) as Record<string, unknown>;
+      this.deps.mediaCoordinator.ingestExtensionState(msg as any);
+    } catch {
+      // ignore
+    }
+  }
+
+  private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, X-Room-Code, X-Device-Id, X-Device-Token, X-File-Name"
+    );
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const pathname = decodeURIComponent(reqUrl.pathname);
+
+    if (pathname === "/api/health" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, lanUrl: this.getLanUrl() }));
+      return;
+    }
+
+    if (pathname === "/api/pair" && req.method === "POST") {
+      const body = await readBodyJson(req, 16_384);
+      const out = this.deps.security.pairDevice(
+        String(body.deviceId || ""),
+        String(body.label || "Phone"),
+        String(body.room || "")
+      );
+      res.writeHead(out.ok ? 200 : 403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(out));
+      return;
+    }
+
+    // Drop download PC -> Phone
+    if (pathname.startsWith("/api/drop/download/") && req.method === "GET") {
+      const itemId = pathname.slice("/api/drop/download/".length);
+      const room = reqUrl.searchParams.get("room") || String(req.headers["x-room-code"] || "");
+      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "lan-phone");
+      const token = reqUrl.searchParams.get("token") || String(req.headers["x-device-token"] || "");
+      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      if (!auth.ok) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: auth.reason }));
+        return;
+      }
+      const item = this.deps.dropStore.getItem(itemId);
+      if (!item || !fs.existsSync(item.localPath)) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Not found" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": item.mimeType,
+        "Content-Length": item.sizeBytes,
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(item.fileName)}"`,
+      });
+      fs.createReadStream(item.localPath).pipe(res);
+      this.deps.dropStore.markDownloaded(item.id);
+      return;
+    }
+
+    // Drop upload Phone -> PC (raw binary body with X-File-Name)
+    if (pathname === "/api/drop/upload" && req.method === "POST") {
+      const room = String(req.headers["x-room-code"] || reqUrl.searchParams.get("room") || "");
+      const deviceId = String(req.headers["x-device-id"] || reqUrl.searchParams.get("deviceId") || "lan-phone");
+      const token = String(req.headers["x-device-token"] || reqUrl.searchParams.get("token") || "");
+      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      if (!auth.ok) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: auth.reason }));
+        return;
+      }
+      const fileName = decodeURIComponent(String(req.headers["x-file-name"] || "phone-file.bin"));
+      const buf = await readBodyBuffer(req, 50 * 1024 * 1024);
+      const item = this.deps.dropStore.saveUploadFromPhone(fileName, buf);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, item }));
+      return;
+    }
+
+    if (pathname === "/stickers-catalog.json" && fs.existsSync(this.deps.stickersCatalogPath)) {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" });
+      fs.createReadStream(this.deps.stickersCatalogPath).pipe(res);
+      return;
+    }
+
+    // Serve static Mobile PWA from app/mobile
+    const cleanRel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+    const resolved = path.normalize(path.join(this.deps.mobileDir, cleanRel));
+    if (!resolved.startsWith(path.normalize(this.deps.mobileDir))) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+
+    let fileToServe = resolved;
+    if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
+      fileToServe = path.join(this.deps.mobileDir, "index.html");
+    }
+
+    if (!fs.existsSync(fileToServe)) {
+      res.writeHead(404);
+      res.end("Mobile bundle not found");
+      return;
+    }
+
+    res.writeHead(200, { "Content-Type": mimeForPath(fileToServe) });
+    fs.createReadStream(fileToServe).pipe(res);
+  }
+}
+
+function readBodyBuffer(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(new Error(`Payload exceeds ${maxBytes} bytes`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function readBodyJson(req: http.IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
+  const buf = await readBodyBuffer(req, maxBytes);
+  try {
+    return JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function mimeForPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  const map: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+  };
+  return map[ext] || "application/octet-stream";
+}

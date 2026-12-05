@@ -1,86 +1,53 @@
-# Media Island (Chrome Extension + Desktop App + Mobile Remote)
+# Media Island (v2.0.0)
 
-Media Island is a dynamic island for Windows that shows what is playing in Chrome with live audio waveforms, track controls, and a companion **Mobile Remote (PWA)** that allows you to control media and change visualizer colors directly from your phone.
+**Extension-free Windows Dynamic Island, System Hub & Mobile PWA Remote.**
 
----
+Media Island transforms the top notch area of your Windows PC into a hardware-accelerated productivity island powered by a native Rust sidecar (`media-island-core.exe`) using **Windows GSMTC** (`GlobalSystemMediaTransportControls`) and **WASAPI Loopback FFT**, paired with a synced mobile PWA remote ([media-island.web.app](https://media-island.web.app)).
 
-## 1. Windows Desktop App
+## What's New in v2.0.0
+- **100% Extension-Free Media & Spectrum**: Automatically detects and controls every Windows media source (Chrome, Edge, Firefox, Brave, Opera, Arc, Spotify desktop, VLC, foobar2000, MPC, Apple Music, Tidal, Windows Media Player) via native Windows GSMTC + WASAPI 48-band audio FFT — no Chrome extension required.
+- **Multi-Source Chip Switcher & Smart Ranking**: Switch active audio sources inline, configure Priority & Ignore app lists in Settings, detect ads, handle live streams, and interpolate timelines smoothly.
+- **15 Lazy-Loaded Notch Modules**:
+  1. **Home** — Dashboard with CPU/RAM/Disk gauges, Screen Time, Weather, Focus quick-start, Clipboard preview, Quick Notes
+  2. **Media** — Artwork, spinning vinyl, multi-source chips, seek/shuffle/repeat, 48-band WASAPI FFT spectrum
+  3. **System** — Power/battery telemetry, Wi-Fi SSID & live down/up sparklines, CPU/RAM/Disk sparklines, Master volume + default audio output device switcher
+  4. **Timers** — Pomodoro 4-cycle focus timer, Countdown presets, Stopwatch, Water intake tracker (`0/8`), native notifications
+  5. **Clipboard** — DPAPI-encrypted local clipboard history (text, links, files, images <= 5 MB) ignoring password managers
+  6. **Notes** — Searchable autosaving markdown notes with Home quick-capture
+  7. **Weather** — Open-Meteo current conditions, °C/°F toggle, 6h strip, 5-day range forecast, UV/wind/humidity + offline cache
+  8. **Clock** — Notch-style Digital/Analog clock, 12/24h, seconds/date styles, multi-timezone World Clocks
+  9. **Units** — Length, Mass, Temperature, Data, Volume, Speed, Time, and cached Currency converter
+  10. **Links** — Multi-engine web search, saved bookmarks, and clipboard URL suggestions
+  11. **File Shelf** — Multi-shelf temporary workspace with drag-in, file copy/reference modes, and native drag-out to any app
+  12. **Quick Actions** — Pinned app launcher, Neon Edge Glow, Sleep Blackout, Lock/Sleep PC
+  13. **Screen Time** — Idle-gated foreground app analytics, 7-day chart, editable daily limit, pause & exclude controls
+  14. **Drop** — Direct LAN PC↔Phone chunked file transfer (up to 50 MB)
+  15. **AI Coding** — Local read-only parser for OpenAI Codex CLI (`~/.codex/sessions`) & Claude Code (`~/.claude/projects`) token/cost telemetry
+- **Smooth Click-Through & Rounded Glass Shell**: Zero dark rectangular background box, configurable idle styles (Eyes, Wave, Clock, Minimal), snap-to-top-center, multi-monitor & fullscreen auto-hide, global shortcuts (`Alt+1..9` & `Ctrl+Shift+Space`).
+- **Upgraded Mobile PWA (`media-island.web.app`)**: Media + Source switcher + FFT spectrum, System controls + Audio Device switcher, Focus Timer / Clipboard Push / Notes, LAN File Drop, QR Scanner, and single-active-device lock.
 
-### Windows Installer (.exe)
-Download and run the installer to set up Media Island on your device:
-- **Installer**: [`app/release/Media Island Setup 1.0.0.exe`](app/release/Media%20Island%20Setup%201.0.0.exe)
-- Or download from [GitHub Releases](https://github.com/sayandeep0212/Media-Island/releases).
+## Architecture & Development
 
-### Run from Source
-1. Install [Node.js](https://nodejs.org).
-2. Open PowerShell and run:
-   ```powershell
-   cd app
-   npm install
-   npm start
-   ```
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for process design, sidecar NDJSON protocol, and module structure.
 
-### Features
-- **Floating Island**: Hover over the island to expand it; drag it anywhere on your screen.
-- **System Tray**: Right-click the tray icon and click **Settings & Mobile Remote**.
-- **Accent Color**: Customize the audio waveform and seekbar color with instant preview.
-- **Mobile QR Pairing**: Open Settings to see a QR code you can scan with your phone to instantly launch the remote control.
+### Prerequisites
+- Node.js 20+
+- Rust (`cargo` / `rustc`) on Windows (to compile `native/media-island-core`)
 
----
+### Setup & Commands
+```bash
+npm install
+npm --prefix app install
+npm run build:sidecar   # Compiles Rust native binary -> app/bin/media-island-core.exe
+npm run typecheck       # Strict TypeScript check across main, renderer, mobile & tests
+npm test                # Vitest unit & sidecar smoke suite
+npm run build           # Compiles main TS, React renderer & Mobile PWA bundles
+npm start               # Launches Electron desktop app cleanly
+npm run build:win       # Produces signed/unpacked NSIS installer in app/release/
+```
 
-## 2. Chrome Extension
-1. Open Chrome and navigate to `chrome://extensions`.
-2. Turn on **Developer mode** in the top right.
-3. Click **Load unpacked** and select the `extension` folder.
-4. Play music or video in Chrome (YouTube, YouTube Music, Spotify Web, SoundCloud, etc.).
-5. Media Island will display album artwork, track title, artist, audio waveform, and playback controls.
+## Optional Chrome Extension
+An optional Chrome extension remains in `/extension` only for edge cases where a browser site suppresses Windows GSMTC (for example inside certain incognito configurations). Toggle **Optional Chrome Extension Enhanced Mode** in Settings -> Media Sources if needed; everything works out of the box with it uninstalled.
 
----
-
-## 3. Mobile Remote (Phone Control via Firebase or Local Wi-Fi)
-
-You can manage all Media Island activities directly from your phone:
-- **Play / Pause, Next (`⏭`), Previous (`⏮`)**
-- **Live Seek Slider** (scrub through tracks with elapsed and remaining time)
-- **Sound Wave Bar Visualizer** (live bouncing equalizer on your phone screen)
-- **Color Changing of Media Playing Bars**: Tap preset color chips or use the color picker on your phone to instantly change the waveform bars on both your phone and desktop!
-
-### Connecting from Your Phone
-
-#### Option A: Worldwide Cloud Access (Instant & Zero Setup)
-1. In the desktop app, right-click the tray icon and select **Settings & Mobile Remote**.
-2. Go to the **Phone Remote & Firebase** tab.
-3. Scan the QR code or open:
-   ```text
-   https://media-island.web.app/?room=<YOUR_ROOM_ID>
-   ```
-4. Works anywhere in the world on **4G / 5G cellular data or any Wi-Fi network**!
-
-#### Option B: Local Wi-Fi (Offline / Direct LAN)
-1. Ensure your phone and PC are on the same Wi-Fi.
-2. Open the direct LAN link displayed in Settings:
-   ```text
-   http://<your-pc-ip>:47890/?room=<YOUR_ROOM_ID>
-   ```
-
----
-
-## 4. Security & Environment Configuration
-
-All sensitive API keys and Firebase credentials are kept strictly private and **never committed to GitHub**:
-
-1. Copy `.env.example` to `.env`:
-   ```powershell
-   copy .env.example .env
-   ```
-2. Fill in your Firebase credentials in `.env`.
-3. The `.env` file is excluded in `.gitignore` and loaded automatically by the desktop application.
-4. When pairing with your phone via QR code, the desktop app securely packages your room configuration so you never have to hardcode keys into the mobile client.
-
----
-
-## Author & Copyright
-
-Designed and developed by **[sayandeep0212](https://github.com/sayandeep0212)**.
-
-Copyright &copy; 2026 **sayandeep0212**. All rights reserved.
+## License
+MIT © [sayandeep0212](https://github.com/sayandeep0212)

@@ -1,0 +1,1137 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  powerMonitor,
+  safeStorage,
+  screen,
+  shell,
+  Tray,
+  type Display,
+} from "electron";
+import { autoUpdater } from "electron-updater";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import QRCode from "qrcode";
+import type { ModuleId, RemoteCommand } from "../shared/protocol";
+import { FirebaseSyncService } from "./firebase-sync";
+import { AppLogger } from "./logger";
+import { MediaCoordinator } from "./media/coordinator";
+import { AiUsageService } from "./modules/ai-usage-service";
+import { ClipboardStore } from "./modules/clipboard-store";
+import { CurrencyService } from "./modules/currency-service";
+import { DropStore } from "./modules/drop-store";
+import { LinksStore } from "./modules/links-store";
+import { NotesStore } from "./modules/notes-store";
+import { ScreenTimeStore } from "./modules/screentime-store";
+import { ShelfStore } from "./modules/shelf-store";
+import { TimersStore } from "./modules/timers-store";
+import { WeatherService } from "./modules/weather-service";
+import { SecurityManager } from "./security";
+import { LanServer } from "./server";
+import { SettingsStore, type AppSettings, type FirebasePublicConfig } from "./settings";
+import { SidecarSupervisor } from "./sidecar";
+
+const GLOBAL_WEB_URL = "https://media-island.web.app";
+
+const FALLBACK_FIREBASE_CONFIG: FirebasePublicConfig = {
+  apiKey: "",
+  authDomain: "media-island.firebaseapp.com",
+  projectId: "media-island",
+  databaseURL: "https://media-island-default-rtdb.firebaseio.com",
+  storageBucket: "media-island.firebasestorage.app",
+  messagingSenderId: "",
+  appId: "",
+};
+
+function resolveAppBasePaths() {
+  // Compiled main lives at app/dist/main/main.js
+  const distDir = path.resolve(__dirname, ".."); // app/dist
+  const appRoot = path.resolve(distDir, ".."); // app/
+  const rendererDir = path.join(distDir, "renderer");
+  const preloadPath = path.join(__dirname, "preload.js");
+  const mobileDir = path.join(appRoot, "mobile");
+  const stickersCatalogPath = path.join(appRoot, "stickers-catalog.json");
+
+  const sidecarCandidates = [
+    process.resourcesPath
+      ? path.join(process.resourcesPath, "app.asar.unpacked", "bin", "media-island-core.exe")
+      : "",
+    process.resourcesPath ? path.join(process.resourcesPath, "bin", "media-island-core.exe") : "",
+    path.join(appRoot, "bin", "media-island-core.exe").replace("app.asar", "app.asar.unpacked"),
+  ].filter(Boolean);
+  const sidecarPath =
+    sidecarCandidates.find((p) => !p.includes("app.asar" + path.sep) && fs.existsSync(p)) ||
+    sidecarCandidates[0];
+
+  const iconCandidates = [
+    path.join(appRoot, "icon.png"),
+    path.join(appRoot, "assets", "icon.png"),
+    process.resourcesPath ? path.join(process.resourcesPath, "icon.png") : "",
+  ].filter(Boolean);
+  const iconPath = iconCandidates.find((p) => fs.existsSync(p)) || iconCandidates[0];
+
+  return { appRoot, rendererDir, preloadPath, mobileDir, stickersCatalogPath, sidecarPath, iconPath };
+}
+
+function loadEnvFirebaseConfig(appRoot: string): FirebasePublicConfig {
+  const candidates = [
+    path.join(appRoot, "..", ".env"),
+    path.join(appRoot, ".env"),
+    process.resourcesPath ? path.join(process.resourcesPath, ".env") : "",
+    path.join(process.cwd(), ".env"),
+  ].filter(Boolean);
+
+  for (const envPath of candidates) {
+    if (!fs.existsSync(envPath)) continue;
+    try {
+      const content = fs.readFileSync(envPath, "utf8");
+      for (const line of content.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const eq = trimmed.indexOf("=");
+        if (eq > 0) {
+          const k = trimmed.slice(0, eq).trim();
+          const v = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, "");
+          if (!process.env[k]) process.env[k] = v;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    apiKey: process.env.FIREBASE_API_KEY || FALLBACK_FIREBASE_CONFIG.apiKey,
+    authDomain:
+      process.env.FIREBASE_AUTH_DOMAIN ||
+      `${process.env.FIREBASE_PROJECT_ID || FALLBACK_FIREBASE_CONFIG.projectId}.firebaseapp.com`,
+    projectId: process.env.FIREBASE_PROJECT_ID || FALLBACK_FIREBASE_CONFIG.projectId,
+    databaseURL:
+      process.env.FIREBASE_DATABASE_URL ||
+      `https://${process.env.FIREBASE_PROJECT_ID || FALLBACK_FIREBASE_CONFIG.projectId}-default-rtdb.firebaseio.com`,
+    storageBucket:
+      process.env.FIREBASE_STORAGE_BUCKET ||
+      `${process.env.FIREBASE_PROJECT_ID || FALLBACK_FIREBASE_CONFIG.projectId}.firebasestorage.app`,
+    messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || "",
+    appId: process.env.FIREBASE_APP_ID || "",
+  };
+}
+
+const gotSingleLock = app.requestSingleInstanceLock();
+if (!gotSingleLock) {
+  app.quit();
+  process.exit(0);
+}
+
+app.setAppUserModelId("com.sayandeep0212.mediaisland");
+
+let win: BrowserWindow | null = null;
+let glowWin: BrowserWindow | null = null;
+let settingsWin: BrowserWindow | null = null;
+let tray: Tray | null = null;
+
+let isIslandHiddenByUser = false;
+let isFullscreenAutoHidden = false;
+let currentMode: "collapsed" | "compact" | "expanded" | "hidden" = "collapsed";
+let currentActiveModule: ModuleId = "home";
+let latestSystemStatus: any = {
+  volume: 50,
+  muted: false,
+  brightness: -1,
+  cpuPct: 0,
+  ramPct: 0,
+  ramUsedGb: 0,
+  ramTotalGb: 0,
+  diskPct: 0,
+  diskUsedGb: 0,
+  diskTotalGb: 0,
+  netDownBps: 0,
+  netUpBps: 0,
+  netLinkMbps: 0,
+  netType: "Unknown",
+  netSsid: "",
+  batteryPct: -1,
+  pluggedIn: true,
+  hasBattery: false,
+  batterySecondsRemaining: -1,
+};
+let latestAudioDevices: any[] = [];
+let cachedStickersCatalog: unknown = null;
+
+const paths = resolveAppBasePaths();
+let logger: AppLogger;
+let settingsStore: SettingsStore;
+let security: SecurityManager;
+let sidecar: SidecarSupervisor;
+let mediaCoordinator: MediaCoordinator;
+let timersStore: TimersStore;
+let clipboardStore: ClipboardStore;
+let notesStore: NotesStore;
+let shelfStore: ShelfStore;
+let weatherService: WeatherService;
+let screenTimeStore: ScreenTimeStore;
+let aiUsageService: AiUsageService;
+let dropStore: DropStore;
+let linksStore: LinksStore;
+let currencyService: CurrencyService;
+let lanServer: LanServer;
+let firebaseSync: FirebaseSyncService;
+
+function getTargetDisplay(): Display {
+  const displays = screen.getAllDisplays();
+  const preferredId = settingsStore?.get().monitorId;
+  if (preferredId !== null && preferredId !== undefined) {
+    const found = displays.find((d) => d.id === preferredId);
+    if (found) return found;
+  }
+  return screen.getPrimaryDisplay();
+}
+
+function getAnchoredNotchBounds(width: number, height: number): { x: number; y: number; width: number; height: number } {
+  const display = getTargetDisplay();
+  const area = display.workArea;
+  const custom = settingsStore?.get().customPosition;
+  let x = custom ? Math.round(custom.x) : Math.round(area.x + (area.width - width) / 2);
+  let y = custom ? Math.round(custom.y) : Math.round(display.bounds.y);
+
+  // If anchored at top center or left near top, keep top edge flush to notch
+  if (!custom) {
+    y = display.bounds.y;
+  } else {
+    // Keep window anchored centered around user's custom top-center X if width changes
+    x = Math.max(area.x, Math.min(area.x + area.width - width, x));
+    y = Math.max(display.bounds.y, Math.min(area.y + area.height - 60, y));
+  }
+  return { x, y, width, height };
+}
+
+function resizeNotchWindow(width: number, height: number): void {
+  if (!win || win.isDestroyed()) return;
+  const w = Math.max(180, Math.min(920, Math.round(width)));
+  const h = Math.max(36, Math.min(640, Math.round(height)));
+  const currentBounds = win.getBounds();
+  const settings = settingsStore.get();
+  const display = getTargetDisplay();
+
+  let targetX: number;
+  let targetY: number;
+
+  if (settings.customPosition) {
+    // Preserve center X when expanding/collapsing from custom position
+    const currentCenterX = currentBounds.x + currentBounds.width / 2;
+    targetX = Math.round(currentCenterX - w / 2);
+    targetY = Math.round(settings.customPosition.y);
+    targetX = Math.max(display.workArea.x, Math.min(display.workArea.x + display.workArea.width - w, targetX));
+    targetY = Math.max(display.bounds.y, Math.min(display.workArea.y + display.workArea.height - 48, targetY));
+  } else {
+    const anchored = getAnchoredNotchBounds(w, h);
+    targetX = anchored.x;
+    targetY = anchored.y;
+  }
+
+  win.setBounds({ x: targetX, y: targetY, width: w, height: h }, false);
+}
+
+function broadcastRenderer(channel: string, payload: unknown): void {
+  for (const bw of [win, settingsWin, glowWin]) {
+    if (bw && !bw.isDestroyed()) {
+      bw.webContents.send(channel, payload);
+    }
+  }
+}
+
+function buildFullSyncState() {
+  const settings = settingsStore.get();
+  const mediaSnap = mediaCoordinator.getSnapshot();
+  const notes = notesStore.list().slice(0, 8).map((n) => ({
+    id: n.id,
+    title: n.title || "Untitled",
+    updatedAt: n.updatedAt,
+    preview: n.body.slice(0, 100),
+  }));
+  const clip = clipboardStore.getState().items.slice(0, 8).map((c) => ({
+    id: c.id,
+    kind: c.kind,
+    preview: c.preview,
+    createdAt: c.createdAt,
+  }));
+
+  return {
+    activeMedia: mediaSnap.active,
+    sessions: mediaSnap.sessions.map((s) => ({
+      sessionId: s.sessionId,
+      appName: s.appName,
+      title: s.title,
+      artist: s.artist,
+      playing: s.playing,
+    })),
+    system: latestSystemStatus,
+    audioDevices: latestAudioDevices,
+    accentColor: settings.accentColor,
+    currentSticker: settings.currentSticker,
+    glow: settings.glow,
+    activeModule: currentActiveModule,
+    pinnedApps: settings.pinnedApps.map((p) => ({ id: p.id, name: p.name, icon: p.icon, bg: p.bg })),
+    timersSummary: timersStore.getSnapshot(),
+    recentNotes: notes,
+    recentClipboard: clip,
+    dropOffers: dropStore.list().filter((d) => d.direction === "pc-to-phone"),
+    lanUrl: lanServer?.getLanUrl() || "",
+    desktopVersion: app.getVersion(),
+  };
+}
+
+function pushRemoteSync(): void {
+  const fullState = buildFullSyncState();
+  lanServer?.broadcastState(fullState);
+  firebaseSync?.pushState(fullState as any);
+}
+
+async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
+  logger.info("remote", `Command: ${cmd.cmd}`);
+  switch (cmd.cmd) {
+    case "play":
+    case "pause":
+    case "playpause":
+    case "toggle":
+    case "next":
+    case "prev":
+    case "previous":
+    case "stop":
+      await mediaCoordinator.dispatchControl(cmd.cmd, cmd.sessionId);
+      break;
+    case "seek":
+      await mediaCoordinator.dispatchControl("seek", cmd.sessionId, cmd.value);
+      break;
+    case "shuffle":
+      await mediaCoordinator.dispatchControl("shuffle", cmd.sessionId, cmd.value);
+      break;
+    case "repeat":
+      await mediaCoordinator.dispatchControl("repeat", cmd.sessionId, cmd.value);
+      break;
+    case "selectSource":
+      mediaCoordinator.selectSource(cmd.value);
+      break;
+    case "setAccentColor": {
+      const updated = settingsStore.update({ accentColor: cmd.value });
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "setSticker": {
+      const updated = settingsStore.update({ currentSticker: cmd.value });
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "setGlow": {
+      const curr = settingsStore.get().glow;
+      const updated = settingsStore.update({ glow: { ...curr, ...cmd.value } });
+      syncGlowWindow();
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "toggleGlow": {
+      const curr = settingsStore.get().glow;
+      const updated = settingsStore.update({ glow: { ...curr, enabled: !curr.enabled } });
+      syncGlowWindow();
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "toggleSleepBlackout": {
+      const curr = settingsStore.get().glow;
+      const updated = settingsStore.update({ glow: { ...curr, sleepBlackout: !curr.sleepBlackout } });
+      syncGlowWindow();
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "setGlowBrightness": {
+      const curr = settingsStore.get().glow;
+      const clamped = Math.max(30, Math.min(150, cmd.value));
+      const updated = settingsStore.update({ glow: { ...curr, brightness: clamped } });
+      syncGlowWindow();
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
+    case "setVolume":
+      await sidecar.setVolume(Math.max(0, Math.min(100, cmd.value)));
+      refreshSystemStatus();
+      break;
+    case "setMute":
+      await sidecar.setMute(cmd.value);
+      refreshSystemStatus();
+      break;
+    case "setBrightness":
+      await sidecar.setBrightness(Math.max(0, Math.min(100, cmd.value)));
+      refreshSystemStatus();
+      break;
+    case "setAudioDevice":
+      await sidecar.setAudioDevice(cmd.value);
+      refreshAudioDevices();
+      break;
+    case "lockPc":
+      await sidecar.systemPower("lock");
+      break;
+    case "sleepPc":
+      await sidecar.systemPower("sleep");
+      break;
+    case "toggleIsland":
+      toggleIslandVisibility();
+      break;
+    case "switchModule":
+      currentActiveModule = cmd.value;
+      if (isIslandHiddenByUser) showNotchWindow();
+      win?.webContents.send("shell:switch-module", cmd.value);
+      break;
+    case "launchPinnedApp": {
+      const match = settingsStore.get().pinnedApps.find((p) => p.id === cmd.value);
+      if (match) {
+        await sidecar.launchTarget(match.target);
+      }
+      break;
+    }
+    case "clipboardPush":
+      await sidecar.setClipboardText(cmd.value);
+      clipboardStore.ingestEvent({ kind: "text", text: cmd.value });
+      break;
+    case "noteCreate":
+      notesStore.create(cmd.value.title, cmd.value.body);
+      break;
+    case "timerAction":
+      timersStore.performAction(cmd.value);
+      break;
+  }
+  pushRemoteSync();
+}
+
+function createNotchWindow(): void {
+  const initial = getAnchoredNotchBounds(260, 44);
+  win = new BrowserWindow({
+    width: initial.width,
+    height: initial.height,
+    x: initial.x,
+    y: initial.y,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    minimizable: false,
+    maximizable: false,
+    title: "Media Island",
+    icon: paths.iconPath,
+    webPreferences: {
+      preload: paths.preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  win.setAlwaysOnTop(true, "screen-saver", 1);
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.loadFile(path.join(paths.rendererDir, "index.html"));
+
+  win.on("closed", () => {
+    win = null;
+  });
+}
+
+function ensureGlowWindow(): void {
+  if (glowWin && !glowWin.isDestroyed()) return;
+  const display = getTargetDisplay();
+  glowWin = new BrowserWindow({
+    x: display.bounds.x,
+    y: display.bounds.y,
+    width: display.bounds.width,
+    height: display.bounds.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    resizable: false,
+    show: false,
+    webPreferences: {
+      preload: paths.preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  glowWin.setIgnoreMouseEvents(true);
+  glowWin.setAlwaysOnTop(true, "screen-saver", 0);
+  glowWin.loadFile(path.join(paths.rendererDir, "glow.html"));
+  glowWin.on("closed", () => {
+    glowWin = null;
+  });
+}
+
+function syncGlowWindow(): void {
+  const g = settingsStore.get().glow;
+  const active = g.enabled || g.sleepBlackout;
+  if (!active) {
+    if (glowWin && !glowWin.isDestroyed()) glowWin.hide();
+    return;
+  }
+  ensureGlowWindow();
+  if (glowWin && !glowWin.isDestroyed()) {
+    const d = getTargetDisplay();
+    glowWin.setBounds(d.bounds);
+    glowWin.showInactive();
+    glowWin.webContents.send("glow:changed", g);
+  }
+}
+
+function openSettingsWindow(tab?: string): void {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.focus();
+    if (tab) settingsWin.webContents.send("shell:switch-module", tab);
+    return;
+  }
+
+  settingsWin = new BrowserWindow({
+    width: 920,
+    height: 700,
+    minWidth: 760,
+    minHeight: 560,
+    title: "Media Island Settings",
+    icon: paths.iconPath,
+    backgroundColor: "#090b10",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: paths.preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  const query = tab ? `?tab=${encodeURIComponent(tab)}` : "";
+  settingsWin.loadFile(path.join(paths.rendererDir, "settings.html"), { search: query });
+  settingsWin.on("closed", () => {
+    settingsWin = null;
+  });
+}
+
+function showNotchWindow(): void {
+  isIslandHiddenByUser = false;
+  if (!win || win.isDestroyed()) {
+    createNotchWindow();
+  } else {
+    win.showInactive();
+  }
+  mediaCoordinator.setIslandSurfaceState(true, currentMode === "expanded");
+  rebuildTrayMenu();
+}
+
+function hideNotchWindow(): void {
+  isIslandHiddenByUser = true;
+  if (win && !win.isDestroyed()) {
+    win.hide();
+  }
+  mediaCoordinator.setIslandSurfaceState(false, false);
+  rebuildTrayMenu();
+}
+
+function toggleIslandVisibility(): void {
+  if (isIslandHiddenByUser || !win || !win.isVisible()) {
+    showNotchWindow();
+  } else {
+    hideNotchWindow();
+  }
+}
+
+function registerShortcuts(): void {
+  globalShortcut.unregisterAll();
+  const s = settingsStore.get();
+
+  try {
+    if (s.shortcuts.toggleIsland) {
+      globalShortcut.register(s.shortcuts.toggleIsland, () => {
+        if (isIslandHiddenByUser) showNotchWindow();
+        win?.webContents.send("shell:toggle-expand");
+      });
+    }
+  } catch {
+    // ignore invalid accelerator
+  }
+
+  for (const modId of s.enabledModules) {
+    const accel = s.shortcuts.modules[modId];
+    if (!accel) continue;
+    try {
+      globalShortcut.register(accel, () => {
+        currentActiveModule = modId;
+        if (isIslandHiddenByUser) showNotchWindow();
+        win?.show();
+        win?.webContents.send("shell:switch-module", modId);
+      });
+    } catch {
+      // ignore conflicting accelerator
+    }
+  }
+}
+
+function createTray(): void {
+  const img = fs.existsSync(paths.iconPath)
+    ? nativeImage.createFromPath(paths.iconPath).resize({ width: 16, height: 16 })
+    : nativeImage.createEmpty();
+  tray = new Tray(img);
+  tray.setToolTip("Media Island");
+  tray.on("click", () => toggleIslandVisibility());
+  rebuildTrayMenu();
+}
+
+function rebuildTrayMenu(): void {
+  if (!tray) return;
+  const g = settingsStore.get().glow;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: isIslandHiddenByUser ? "Show Media Island" : "Hide Media Island",
+      click: () => toggleIslandVisibility(),
+    },
+    {
+      label: "Snap to Top-Center",
+      click: () => {
+        settingsStore.update({ customPosition: null });
+        resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+      },
+    },
+    { type: "separator" },
+    {
+      label: g.enabled ? "Disable Edge Glow" : "Enable Edge Glow",
+      click: () => {
+        const updated = settingsStore.update({ glow: { ...g, enabled: !g.enabled } });
+        syncGlowWindow();
+        broadcastRenderer("settings:changed", updated);
+        rebuildTrayMenu();
+      },
+    },
+    {
+      label: "Settings & Pairing...",
+      click: () => openSettingsWindow(),
+    },
+    { type: "separator" },
+    {
+      label: "Quit Media Island",
+      click: () => app.quit(),
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+async function refreshSystemStatus(): Promise<void> {
+  try {
+    latestSystemStatus = await sidecar.getSystemStatus();
+    broadcastRenderer("system:status", latestSystemStatus);
+    pushRemoteSync();
+  } catch {
+    // sidecar may be restarting
+  }
+}
+
+async function refreshAudioDevices(): Promise<void> {
+  try {
+    latestAudioDevices = await sidecar.listAudioDevices();
+  } catch {
+    // ignore
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.on("shell:surface-state", (_ev, payload: { mode: typeof currentMode; width: number; height: number; activeModule?: ModuleId }) => {
+    currentMode = payload.mode;
+    if (payload.activeModule) currentActiveModule = payload.activeModule;
+    if (payload.mode === "hidden") {
+      hideNotchWindow();
+      return;
+    }
+    if (!isFullscreenAutoHidden && !isIslandHiddenByUser) {
+      resizeNotchWindow(payload.width, payload.height);
+    }
+    mediaCoordinator.setIslandSurfaceState(
+      !isIslandHiddenByUser && !isFullscreenAutoHidden,
+      payload.mode === "expanded"
+    );
+  });
+
+  ipcMain.on("shell:move-delta", (_ev, delta: { dx: number; dy: number }) => {
+    if (!win || win.isDestroyed()) return;
+    const b = win.getBounds();
+    const display = screen.getDisplayNearestPoint({ x: b.x + b.width / 2, y: b.y });
+    const nextX = Math.max(
+      display.workArea.x,
+      Math.min(display.workArea.x + display.workArea.width - b.width, Math.round(b.x + delta.dx))
+    );
+    const nextY = Math.max(
+      display.bounds.y,
+      Math.min(display.workArea.y + display.workArea.height - 48, Math.round(b.y + delta.dy))
+    );
+    win.setPosition(nextX, nextY, false);
+    settingsStore.update({ customPosition: { x: nextX, y: nextY }, monitorId: display.id });
+  });
+
+  ipcMain.handle("shell:snap-top-center", () => {
+    settingsStore.update({ customPosition: null });
+    resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+    return settingsStore.get();
+  });
+
+  ipcMain.handle("shell:hide", () => hideNotchWindow());
+  ipcMain.handle("shell:show", () => showNotchWindow());
+  ipcMain.handle("shell:open-settings", (_ev, tab?: string) => openSettingsWindow(tab));
+  ipcMain.handle("shell:open-external", (_ev, rawUrl: string) => {
+    if (/^https?:\/\//i.test(rawUrl)) return shell.openExternal(rawUrl);
+    return false;
+  });
+
+  ipcMain.on("shell:notify", (_ev, payload: { title: string; body: string }) => {
+    if (Notification.isSupported()) {
+      new Notification({ title: payload.title, body: payload.body }).show();
+    }
+  });
+
+  ipcMain.handle("shell:app-info", () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    sidecar: sidecar.getHealth(),
+    lanUrl: lanServer.getLanUrl(),
+  }));
+
+  ipcMain.handle("shell:displays", () =>
+    screen.getAllDisplays().map((d, i) => ({
+      id: d.id,
+      label: d.label || `Display ${i + 1}`,
+      bounds: d.bounds,
+      scaleFactor: d.scaleFactor,
+      primary: d.id === screen.getPrimaryDisplay().id,
+    }))
+  );
+
+  ipcMain.handle("shell:pick-files", async (_ev, multi: boolean) => {
+    const res = await dialog.showOpenDialog({
+      properties: multi ? ["openFile", "multiSelections"] : ["openFile"],
+    });
+    return res.canceled ? [] : res.filePaths;
+  });
+
+  ipcMain.on("shelf:start-drag", (ev, filePath: string) => {
+    if (!filePath || !fs.existsSync(filePath)) return;
+    const icon = nativeImage.createFromPath(paths.iconPath).resize({ width: 32, height: 32 });
+    ev.sender.startDrag({ file: filePath, icon });
+  });
+
+  // Settings & Pairing
+  ipcMain.handle("settings:get", () => settingsStore.get());
+  ipcMain.handle("settings:update", (_ev, patch: Partial<AppSettings>) => {
+    const prev = settingsStore.get();
+    const updated = settingsStore.update(patch);
+    if (patch.launchAtStartup !== undefined && patch.launchAtStartup !== prev.launchAtStartup) {
+      app.setLoginItemSettings({ openAtLogin: updated.launchAtStartup });
+    }
+    if (patch.shortcuts || patch.enabledModules) registerShortcuts();
+    if (patch.glow) syncGlowWindow();
+    if (patch.monitorId !== undefined || patch.customPosition !== undefined) {
+      resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+    }
+    if (patch.clipboardEnabled !== undefined) {
+      sidecar.setClipboardWatch(updated.clipboardEnabled);
+    }
+    mediaCoordinator.recomputeAndEmit();
+    broadcastRenderer("settings:changed", updated);
+    rebuildTrayMenu();
+    pushRemoteSync();
+    return updated;
+  });
+
+  ipcMain.handle("settings:rotate-room", async () => {
+    const updated = settingsStore.rotateRoomCode();
+    await firebaseSync.connect(updated.firebaseConfig, updated.roomCode);
+    broadcastRenderer("settings:changed", updated);
+    pushRemoteSync();
+    return updated;
+  });
+
+  ipcMain.handle("settings:revoke-device", (_ev, deviceId: string) => {
+    security.revokeDevice(deviceId);
+    const updated = settingsStore.get();
+    broadcastRenderer("settings:changed", updated);
+    return updated;
+  });
+
+  ipcMain.handle("settings:pairing-info", async () => {
+    const s = settingsStore.get();
+    const lanUrl = lanServer.getLanUrl();
+    const qrPayloadUrl = `${GLOBAL_WEB_URL}/?room=${encodeURIComponent(s.roomCode)}&lan=${encodeURIComponent(lanUrl)}`;
+    const qrDataUrl = await QRCode.toDataURL(qrPayloadUrl, {
+      margin: 1,
+      width: 220,
+      color: { dark: "#ffffff", light: "#0a0e17" },
+    });
+    return {
+      roomCode: s.roomCode,
+      lanUrl,
+      webUrl: GLOBAL_WEB_URL,
+      qrPayloadUrl,
+      qrDataUrl,
+      activeClient: security.getActiveInfo(),
+      pairedDevices: s.pairedDevices,
+    };
+  });
+
+  ipcMain.handle("settings:export", async () => {
+    const res = await dialog.showSaveDialog({
+      title: "Export Media Island Settings",
+      defaultPath: "media-island-settings.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (res.canceled || !res.filePath) return { saved: false };
+    fs.writeFileSync(res.filePath, JSON.stringify(settingsStore.exportSanitized(), null, 2), "utf8");
+    return { saved: true, path: res.filePath };
+  });
+
+  ipcMain.handle("settings:import", async () => {
+    const res = await dialog.showOpenDialog({
+      title: "Import Media Island Settings",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+      properties: ["openFile"],
+    });
+    if (res.canceled || !res.filePaths[0]) return { imported: false };
+    const text = fs.readFileSync(res.filePaths[0], "utf8");
+    const updated = settingsStore.importFromJson(text);
+    broadcastRenderer("settings:changed", updated);
+    registerShortcuts();
+    syncGlowWindow();
+    return { imported: true, settings: updated };
+  });
+
+  ipcMain.handle("settings:export-diagnostics", async () => {
+    const res = await dialog.showSaveDialog({
+      title: "Export Diagnostics Bundle",
+      defaultPath: `media-island-diagnostics-${Date.now()}.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (res.canceled || !res.filePath) return { saved: false };
+    const payload = {
+      version: app.getVersion(),
+      os: `${os.platform()} ${os.release()} (${os.arch()})`,
+      sidecar: sidecar.getHealth(),
+      sourceHealth: mediaCoordinator.runSourceHealthCheck(),
+      sanitizedSettings: settingsStore.exportSanitized(),
+      recentLogs: logger.getRecentLines(200),
+    };
+    fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), "utf8");
+    return { saved: true, path: res.filePath };
+  });
+
+  // Media
+  ipcMain.handle("media:health-check", () => mediaCoordinator.runSourceHealthCheck());
+  ipcMain.handle("media:snapshot", () => mediaCoordinator.getSnapshot());
+  ipcMain.handle("media:control", (_ev, p: { cmd: any; sessionId?: string; value?: any }) =>
+    mediaCoordinator.dispatchControl(p.cmd, p.sessionId, p.value)
+  );
+  ipcMain.handle("media:select-source", (_ev, sessionId: string | null) =>
+    mediaCoordinator.selectSource(sessionId)
+  );
+
+  // System
+  ipcMain.handle("system:status", () => latestSystemStatus);
+  ipcMain.handle("system:set-volume", async (_ev, level: number) => {
+    const ok = await sidecar.setVolume(level);
+    await refreshSystemStatus();
+    return ok;
+  });
+  ipcMain.handle("system:set-mute", async (_ev, muted: boolean) => {
+    const ok = await sidecar.setMute(muted);
+    await refreshSystemStatus();
+    return ok;
+  });
+  ipcMain.handle("system:set-brightness", async (_ev, level: number) => {
+    const ok = await sidecar.setBrightness(level);
+    await refreshSystemStatus();
+    return ok;
+  });
+  ipcMain.handle("system:audio-devices", () => sidecar.listAudioDevices());
+  ipcMain.handle("system:set-audio-device", async (_ev, deviceId: string) => {
+    const ok = await sidecar.setAudioDevice(deviceId);
+    await refreshAudioDevices();
+    return ok;
+  });
+  ipcMain.handle("system:power", (_ev, action: "lock" | "sleep") => sidecar.systemPower(action));
+  ipcMain.handle("system:launch-pinned", (_ev, appId: string) => {
+    const match = settingsStore.get().pinnedApps.find((p) => p.id === appId);
+    if (!match) return false;
+    return sidecar.launchTarget(match.target);
+  });
+
+  // Glow
+  ipcMain.handle("glow:update", (_ev, patch: Record<string, unknown>) => {
+    const curr = settingsStore.get().glow;
+    const updated = settingsStore.update({ glow: { ...curr, ...patch } });
+    syncGlowWindow();
+    broadcastRenderer("settings:changed", updated);
+    pushRemoteSync();
+    return updated.glow;
+  });
+
+  // Lazy Stickers Catalog
+  ipcMain.handle("stickers:catalog", () => {
+    if (cachedStickersCatalog) return cachedStickersCatalog;
+    if (fs.existsSync(paths.stickersCatalogPath)) {
+      cachedStickersCatalog = JSON.parse(fs.readFileSync(paths.stickersCatalogPath, "utf8"));
+      return cachedStickersCatalog;
+    }
+    return { categories: {}, stickers: [] };
+  });
+
+  // Modules IPC
+  ipcMain.handle("timers:get", () => timersStore.getSnapshot());
+  ipcMain.handle("timers:action", (_ev, payload: any) => timersStore.performAction(payload));
+
+  ipcMain.handle("clipboard:get", () => clipboardStore.getState());
+  ipcMain.handle("clipboard:paused", (_ev, paused: boolean) => clipboardStore.setPaused(paused));
+  ipcMain.handle("clipboard:pin", (_ev, id: string) => clipboardStore.togglePin(id));
+  ipcMain.handle("clipboard:delete", (_ev, id: string) => clipboardStore.deleteItem(id));
+  ipcMain.handle("clipboard:clear", (_ev, all: boolean) =>
+    all ? clipboardStore.clearAll() : clipboardStore.clearUnpinned()
+  );
+  ipcMain.handle("clipboard:copy-item", async (_ev, id: string) => {
+    const item = clipboardStore.getItem(id);
+    if (!item) return false;
+    if (item.text) return sidecar.setClipboardText(item.text);
+    if (item.files?.length) return sidecar.setClipboardText(item.files.join("\n"));
+    return false;
+  });
+
+  ipcMain.handle("notes:list", () => notesStore.list());
+  ipcMain.handle("notes:create", (_ev, p: { title: string; body: string }) =>
+    notesStore.create(p.title, p.body)
+  );
+  ipcMain.handle("notes:update", (_ev, p: { id: string; patch: any }) =>
+    notesStore.update(p.id, p.patch)
+  );
+  ipcMain.handle("notes:delete", (_ev, id: string) => notesStore.remove(id));
+
+  ipcMain.handle("weather:get", (_ev, force: boolean) => weatherService.getWeather(force));
+  ipcMain.handle("weather:search", (_ev, q: string) => weatherService.searchCities(q));
+
+  ipcMain.handle("currency:get", (_ev, force: boolean) => currencyService.getRates(force));
+
+  ipcMain.handle("links:get", () => linksStore.get());
+  ipcMain.handle("links:set-engine", (_ev, id: string) => linksStore.setActiveEngine(id));
+  ipcMain.handle("links:add-engine", (_ev, p: { name: string; urlTemplate: string }) =>
+    linksStore.addCustomEngine(p.name, p.urlTemplate)
+  );
+  ipcMain.handle("links:add-saved", (_ev, p: { url: string; title?: string }) =>
+    linksStore.addSavedLink(p.url, p.title)
+  );
+  ipcMain.handle("links:remove-saved", (_ev, id: string) => linksStore.removeSavedLink(id));
+
+  ipcMain.handle("shelf:list", () => shelfStore.list());
+  ipcMain.handle("shelf:create", (_ev, p: { name: string; mode: "reference" | "copy" }) =>
+    shelfStore.createShelf(p.name, p.mode)
+  );
+  ipcMain.handle("shelf:set-mode", (_ev, p: { id: string; mode: "reference" | "copy" }) =>
+    shelfStore.setShelfMode(p.id, p.mode)
+  );
+  ipcMain.handle("shelf:add-files", (_ev, p: { id: string; paths: string[] }) =>
+    shelfStore.addFiles(p.id, p.paths)
+  );
+  ipcMain.handle("shelf:remove-item", (_ev, p: { id: string; itemId: string }) =>
+    shelfStore.removeItem(p.id, p.itemId)
+  );
+  ipcMain.handle("shelf:clear", (_ev, id: string) => shelfStore.clearShelf(id));
+  ipcMain.handle("shelf:delete", (_ev, id: string) => shelfStore.deleteShelf(id));
+
+  ipcMain.handle("screentime:get", () => screenTimeStore.getSummary());
+  ipcMain.handle("screentime:reset-today", () => screenTimeStore.resetToday());
+
+  ipcMain.handle("drop:list", () => dropStore.list());
+  ipcMain.handle("drop:offer-pc", (_ev, filePaths: string[]) => dropStore.offerFromPc(filePaths));
+  ipcMain.handle("drop:remove", (_ev, id: string) => dropStore.remove(id));
+  ipcMain.handle("drop:open-folder", () => shell.openPath(dropStore.getReceiveDir()));
+
+  ipcMain.handle("ai-usage:get", (_ev, force: boolean) => aiUsageService.getSummary(force));
+}
+
+app.whenReady().then(async () => {
+  const userData = app.getPath("userData");
+  const envFirebase = loadEnvFirebaseConfig(paths.appRoot);
+
+  logger = new AppLogger(userData);
+  logger.info("app", `Starting Media Island v${app.getVersion()}`);
+
+  settingsStore = new SettingsStore(userData, envFirebase);
+  security = new SecurityManager(settingsStore);
+  sidecar = new SidecarSupervisor(paths.sidecarPath, logger);
+  mediaCoordinator = new MediaCoordinator(sidecar, settingsStore);
+
+  timersStore = new TimersStore(userData, (title, body) => {
+    if (Notification.isSupported()) {
+      new Notification({ title, body }).show();
+    }
+  });
+  clipboardStore = new ClipboardStore(userData, settingsStore, safeStorage);
+  notesStore = new NotesStore(userData);
+  shelfStore = new ShelfStore(userData);
+  weatherService = new WeatherService(userData, settingsStore);
+  screenTimeStore = new ScreenTimeStore(userData, sidecar, settingsStore);
+  aiUsageService = new AiUsageService(settingsStore);
+  dropStore = new DropStore(app.getPath("downloads"));
+  linksStore = new LinksStore(userData);
+  currencyService = new CurrencyService(userData);
+
+  lanServer = new LanServer({
+    mobileDir: paths.mobileDir,
+    stickersCatalogPath: paths.stickersCatalogPath,
+    settingsStore,
+    security,
+    mediaCoordinator,
+    dropStore,
+    logger,
+    onRemoteCommand: (c) => {
+      handleRemoteCommand(c).catch(() => {});
+    },
+    getFullSyncState: () => buildFullSyncState(),
+  });
+
+  firebaseSync = new FirebaseSyncService(security, logger, {
+    onCommand: (c) => {
+      handleRemoteCommand(c).catch(() => {});
+    },
+    onStatusChange: (status, message) => {
+      broadcastRenderer("remote:status", { status, message });
+    },
+  });
+
+  // Wire cross-component events
+  mediaCoordinator.on("snapshot", (snap) => {
+    broadcastRenderer("media:snapshot", snap);
+    pushRemoteSync();
+  });
+  mediaCoordinator.on("fft", (bands) => {
+    if (win && !win.isDestroyed()) win.webContents.send("media:fft", bands);
+    lanServer.broadcastFft(bands);
+  });
+  mediaCoordinator.on("extension_command", (cmd) => {
+    lanServer.sendExtensionCommand(cmd);
+  });
+
+  sidecar.on("clipboard", (ev) => clipboardStore.ingestEvent(ev));
+  timersStore.on("change", (snap) => {
+    broadcastRenderer("timers:changed", snap);
+    pushRemoteSync();
+  });
+  clipboardStore.on("change", (state) => {
+    broadcastRenderer("clipboard:changed", state);
+    pushRemoteSync();
+  });
+  notesStore.on("change", (notes) => {
+    broadcastRenderer("notes:changed", notes);
+    pushRemoteSync();
+  });
+  shelfStore.on("change", (shelves) => broadcastRenderer("shelf:changed", shelves));
+  linksStore.on("change", (links) => broadcastRenderer("links:changed", links));
+  dropStore.on("change", (drops) => {
+    broadcastRenderer("drop:changed", drops);
+    pushRemoteSync();
+  });
+
+  screenTimeStore.on("activity", (act) => {
+    const hideFs = settingsStore.get().hideOnFullscreen;
+    if (hideFs && act.isFullscreen && !isFullscreenAutoHidden && !isIslandHiddenByUser) {
+      isFullscreenAutoHidden = true;
+      win?.hide();
+      mediaCoordinator.setIslandSurfaceState(false, false);
+    } else if ((!hideFs || !act.isFullscreen) && isFullscreenAutoHidden && !isIslandHiddenByUser) {
+      isFullscreenAutoHidden = false;
+      win?.showInactive();
+      mediaCoordinator.setIslandSurfaceState(true, currentMode === "expanded");
+    }
+  });
+
+  screenTimeStore.on("change", (sum) => broadcastRenderer("screentime:changed", sum));
+
+  registerIpcHandlers();
+  createNotchWindow();
+  createTray();
+  registerShortcuts();
+  syncGlowWindow();
+
+  sidecar.start();
+  sidecar.setClipboardWatch(settingsStore.get().clipboardEnabled);
+  screenTimeStore.start();
+  lanServer.start();
+  firebaseSync.connect(settingsStore.get().firebaseConfig, settingsStore.get().roomCode);
+
+  // Light 2s telemetry poll + idle sleep blackout check
+  setInterval(() => {
+    refreshSystemStatus().catch(() => {});
+    const autoMin = settingsStore.get().glow.autoSleepIdleMinutes;
+    if (autoMin > 0) {
+      const idleSec = powerMonitor.getSystemIdleTime();
+      const shouldSleep = idleSec >= autoMin * 60;
+      const g = settingsStore.get().glow;
+      if (shouldSleep !== g.sleepBlackout) {
+        const updated = settingsStore.update({ glow: { ...g, sleepBlackout: shouldSleep } });
+        syncGlowWindow();
+        broadcastRenderer("settings:changed", updated);
+      }
+    }
+  }, 2000);
+
+  // Refresh audio devices every 10s
+  refreshAudioDevices().catch(() => {});
+  setInterval(() => {
+    refreshAudioDevices().catch(() => {});
+  }, 10_000);
+
+  powerMonitor.on("lock-screen", () => {
+    broadcastRenderer("screen-locked", true);
+  });
+  powerMonitor.on("unlock-screen", () => {
+    broadcastRenderer("screen-locked", false);
+  });
+
+  // Auto-updater check (silently skips when offline or no GitHub Release exists yet)
+  if (app.isPackaged) {
+    try {
+      autoUpdater.on("error", (err) => {
+        logger.warn("updater", "Auto-update check skipped", { error: err?.message || String(err) });
+      });
+      autoUpdater.autoDownload = true;
+      autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    } catch {
+      // ignore offline
+    }
+  }
+});
+
+app.on("second-instance", () => {
+  showNotchWindow();
+  win?.focus();
+});
+
+app.on("before-quit", async () => {
+  globalShortcut.unregisterAll();
+  screenTimeStore?.stop();
+  timersStore?.dispose();
+  sidecar?.stop();
+  lanServer?.stop();
+  await firebaseSync?.cleanup();
+});
+
+app.on("window-all-closed", () => {
+  // Stay running in system tray unless user explicitly quits
+});

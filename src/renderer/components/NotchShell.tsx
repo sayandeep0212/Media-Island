@@ -1,0 +1,735 @@
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { MotionConfig, motion } from "motion/react";
+import {
+  Battery,
+  BatteryCharging,
+  ChevronLeft,
+  ChevronRight,
+  LocateFixed,
+  Palette,
+  Plus,
+  Settings,
+  X,
+} from "lucide-react";
+import { MODULE_MANIFESTS } from "@shared/modules";
+import type { ModuleId } from "@shared/protocol";
+import type { MediaSnapshot, SystemStatus } from "../types";
+import { ModuleIcon } from "./ModuleIcon";
+import { StickerBadge } from "./StickerBadge";
+
+const HomeModule = React.lazy(() => import("../modules/HomeModule"));
+const MediaModule = React.lazy(() => import("../modules/MediaModule"));
+const SystemModule = React.lazy(() => import("../modules/SystemModule"));
+const NotesModule = React.lazy(() => import("../modules/NotesModule"));
+const TimersModule = React.lazy(() => import("../modules/TimersModule"));
+const ClipboardModule = React.lazy(() => import("../modules/ClipboardModule"));
+const ShelfModule = React.lazy(() => import("../modules/ShelfModule"));
+const WeatherModule = React.lazy(() => import("../modules/WeatherModule"));
+const ClockModule = React.lazy(() => import("../modules/ClockModule"));
+const UnitsModule = React.lazy(() => import("../modules/UnitsModule"));
+const LinksModule = React.lazy(() => import("../modules/LinksModule"));
+const QuickActionsModule = React.lazy(() => import("../modules/QuickActionsModule"));
+const ScreenTimeModule = React.lazy(() => import("../modules/ScreenTimeModule"));
+const DropModule = React.lazy(() => import("../modules/DropModule"));
+const AiUsageModule = React.lazy(() => import("../modules/AiUsageModule"));
+
+const COLLAPSED_WIDTH = 248;
+const COMPACT_WIDTH = 344;
+const COLLAPSED_HEIGHT = 42;
+const EXPANDED_WIDTH = 696;
+const EXPANDED_HEIGHT = 432;
+
+const QUICK_ACCENTS = ["#22d3ee", "#a855f7", "#f43f5e", "#10b981", "#f59e0b", "#3b82f6"];
+
+export const NotchShell: React.FC = () => {
+  const [expanded, setExpanded] = useState(false);
+  const [activeModule, setActiveModule] = useState<ModuleId>("home");
+  const [settings, setSettings] = useState<any>(null);
+  const [mediaSnap, setMediaSnap] = useState<MediaSnapshot>({
+    active: null,
+    sessions: [],
+    pinnedSessionId: null,
+    hasAnySource: false,
+    fftActive: false,
+  });
+  const [fftBands, setFftBands] = useState<number[]>(() => new Array(48).fill(0));
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [timersSnap, setTimersSnap] = useState<any>(null);
+  const [showCustomizeDock, setShowCustomizeDock] = useState(false);
+  const [showColorPicker, setShowColorPicker] = useState(false);
+  const [clockText, setClockText] = useState("");
+
+  const collapseTimerRef = useRef<number | null>(null);
+  const draggingRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+    active: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  useEffect(() => {
+    window.island.getSettings().then(setSettings);
+    window.island.getMediaSnapshot().then(setMediaSnap);
+    window.island.getSystemStatus().then(setSystemStatus);
+    window.island.timersGet().then(setTimersSnap);
+
+    const unsubs = [
+      window.island.on("settings:changed", setSettings),
+      window.island.on("media:snapshot", setMediaSnap),
+      window.island.on("media:fft", setFftBands),
+      window.island.on("system:status", setSystemStatus),
+      window.island.on("timers:changed", setTimersSnap),
+      window.island.on("shell:switch-module", (modId: ModuleId) => {
+        setActiveModule(modId);
+        setExpanded(true);
+      }),
+      window.island.on("shell:toggle-expand", () => {
+        setExpanded((prev) => !prev);
+      }),
+    ];
+
+    return () => unsubs.forEach((fn) => fn());
+  }, []);
+
+  // Update CSS accent variable
+  useEffect(() => {
+    const accent = settings?.accentColor || "#22d3ee";
+    document.documentElement.style.setProperty("--accent", accent);
+    document.documentElement.style.setProperty("--accent-soft", `${accent}2b`);
+    document.documentElement.style.setProperty("--accent-border", `${accent}66`);
+  }, [settings?.accentColor]);
+
+  // Compact idle clock text
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      setClockText(
+        now.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: (settings?.timeFormat || "12h") === "12h",
+        })
+      );
+    };
+    updateClock();
+    const t = window.setInterval(updateClock, 15_000);
+    return () => window.clearInterval(t);
+  }, [settings?.timeFormat]);
+
+  const activeTimerBadge = useMemo(() => {
+    if (!timersSnap) return null;
+    if (timersSnap.pomodoro?.running) {
+      const rem = timersSnap.pomodoro.remainingSec || 0;
+      const m = Math.floor(rem / 60);
+      const s = String(rem % 60).padStart(2, "0");
+      return `Focus ${m}:${s}`;
+    }
+    if (timersSnap.countdown?.running) {
+      const rem = timersSnap.countdown.remainingSec || 0;
+      const m = Math.floor(rem / 60);
+      const s = String(rem % 60).padStart(2, "0");
+      return `Timer ${m}:${s}`;
+    }
+    return null;
+  }, [timersSnap]);
+
+  const hasCompactActivity = Boolean(mediaSnap.active?.playing || activeTimerBadge);
+
+  // Notify Electron main process of exact shell geometry
+  useEffect(() => {
+    const mode = expanded ? "expanded" : hasCompactActivity ? "compact" : "collapsed";
+    const width = expanded ? EXPANDED_WIDTH : hasCompactActivity ? COMPACT_WIDTH : COLLAPSED_WIDTH;
+    const height = expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
+    window.island.setSurfaceState({ mode, width, height, activeModule });
+  }, [expanded, hasCompactActivity, activeModule]);
+
+  // Keyboard navigation inside island (Escape collapses)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowCustomizeDock(false);
+        setShowColorPicker(false);
+        setExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const enabledModules: ModuleId[] = useMemo(() => {
+    const enabled = new Set<ModuleId>(settings?.enabledModules ?? MODULE_MANIFESTS.map((m) => m.id));
+    const order: ModuleId[] = settings?.dockOrder ?? MODULE_MANIFESTS.map((m) => m.id);
+    const ordered = order.filter((id) => enabled.has(id));
+    for (const m of MODULE_MANIFESTS) {
+      if (enabled.has(m.id) && !ordered.includes(m.id)) ordered.push(m.id);
+    }
+    return ordered.length ? ordered : ["home", "media"];
+  }, [settings?.enabledModules, settings?.dockOrder]);
+
+  const currentManifest =
+    MODULE_MANIFESTS.find((m) => m.id === activeModule) ?? MODULE_MANIFESTS[0];
+
+  const handleMouseEnter = () => {
+    if (collapseTimerRef.current) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+    if ((settings?.expandTrigger || "hover") === "hover" && !expanded) {
+      setExpanded(true);
+    }
+  };
+
+  const handleMouseLeave = () => {
+    if (draggingRef.current.active || showCustomizeDock || showColorPicker) return;
+    if ((settings?.expandTrigger || "hover") !== "hover") return;
+    const delay = settings?.collapseDelayMs ?? 320;
+    collapseTimerRef.current = window.setTimeout(() => {
+      setExpanded(false);
+    }, delay);
+  };
+
+  const startDragWindow = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest("button, input, select")) return;
+    draggingRef.current = { active: true, lastX: e.screenX, lastY: e.screenY };
+    const onMove = (ev: PointerEvent) => {
+      if (!draggingRef.current.active) return;
+      const dx = ev.screenX - draggingRef.current.lastX;
+      const dy = ev.screenY - draggingRef.current.lastY;
+      draggingRef.current.lastX = ev.screenX;
+      draggingRef.current.lastY = ev.screenY;
+      if (dx !== 0 || dy !== 0) {
+        window.island.moveByDelta(dx, dy);
+      }
+    };
+    const onUp = () => {
+      draggingRef.current.active = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const toggleModuleVisibility = (modId: ModuleId) => {
+    const curr: ModuleId[] = settings?.enabledModules ?? MODULE_MANIFESTS.map((m) => m.id);
+    const next = curr.includes(modId)
+      ? curr.filter((x) => x !== modId)
+      : [...curr, modId];
+    if (next.length === 0) return;
+    window.island.updateSettings({ enabledModules: next });
+    if (!next.includes(activeModule)) setActiveModule(next[0]);
+  };
+
+  const moveModuleInDock = (modId: ModuleId, dir: -1 | 1) => {
+    const order = [...(settings?.dockOrder ?? MODULE_MANIFESTS.map((m) => m.id))];
+    const idx = order.indexOf(modId);
+    if (idx === -1) return;
+    const target = idx + dir;
+    if (target < 0 || target >= order.length) return;
+    const tmp = order[idx];
+    order[idx] = order[target];
+    order[target] = tmp;
+    window.island.updateSettings({ dockOrder: order });
+  };
+
+  const renderActiveModule = () => {
+    switch (activeModule) {
+      case "home":
+        return (
+          <HomeModule
+            mediaSnap={mediaSnap}
+            systemStatus={systemStatus}
+            timersSnap={timersSnap}
+            onNavigate={(mod) => setActiveModule(mod)}
+          />
+        );
+      case "media":
+        return (
+          <MediaModule
+            snapshot={mediaSnap}
+            fftBands={fftBands}
+            settings={settings}
+          />
+        );
+      case "system":
+        return <SystemModule systemStatus={systemStatus} />;
+      case "notes":
+        return <NotesModule />;
+      case "timers":
+        return <TimersModule initial={timersSnap} />;
+      case "clipboard":
+        return <ClipboardModule />;
+      case "shelf":
+        return <ShelfModule />;
+      case "weather":
+        return <WeatherModule settings={settings} />;
+      case "clock":
+        return <ClockModule settings={settings} />;
+      case "units":
+        return <UnitsModule />;
+      case "links":
+        return <LinksModule />;
+      case "quick-actions":
+        return <QuickActionsModule settings={settings} />;
+      case "screentime":
+        return <ScreenTimeModule settings={settings} />;
+      case "drop":
+        return <DropModule />;
+      case "ai-usage":
+        return <AiUsageModule settings={settings} />;
+      default:
+        return null;
+    }
+  };
+
+  const idleStyle = settings?.idleStyle || "eyes";
+  const stickerId = settings?.currentSticker || "cat_vibe";
+
+  return (
+    <MotionConfig reducedMotion={settings?.reducedMotion ? "always" : "user"}>
+      <div
+        className="notch-root"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <motion.div
+          layout
+          transition={{ type: "spring", stiffness: 390, damping: 32, mass: 0.85 }}
+          className={`notch-shell ${expanded ? "expanded-panel" : "collapsed-pill"}`}
+          style={{
+            width: expanded ? EXPANDED_WIDTH : hasCompactActivity ? COMPACT_WIDTH : COLLAPSED_WIDTH,
+            height: expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT,
+          }}
+          onClick={() => {
+            if (!expanded) setExpanded(true);
+          }}
+        >
+          {!expanded ? (
+            /* COLLAPSED / COMPACT LIVE ACTIVITY PILL */
+            <div
+              onPointerDown={startDragWindow}
+              style={{
+                height: "100%",
+                padding: "0 14px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                cursor: "pointer",
+              }}
+            >
+              {mediaSnap.active?.playing ? (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
+                    {mediaSnap.active.artDataUrl ? (
+                      <img
+                        src={mediaSnap.active.artDataUrl}
+                        alt=""
+                        style={{ width: 24, height: 24, borderRadius: 6, objectFit: "cover", flexShrink: 0 }}
+                      />
+                    ) : (
+                      <StickerBadge stickerId={stickerId} size={22} spinning />
+                    )}
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {mediaSnap.active.title}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                    {activeTimerBadge && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 600,
+                          color: "var(--accent)",
+                          background: "var(--accent-soft)",
+                          padding: "2px 6px",
+                          borderRadius: 99,
+                        }}
+                      >
+                        {activeTimerBadge}
+                      </span>
+                    )}
+                    <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 14 }}>
+                      {[0.45, 0.9, 0.65, 1.0, 0.5].map((h, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            width: 2.5,
+                            height: Math.round(h * 13),
+                            background: "var(--accent)",
+                            borderRadius: 2,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : activeTimerBadge ? (
+                <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <StickerBadge stickerId={stickerId} size={22} />
+                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--accent)" }}>
+                    {activeTimerBadge}
+                  </span>
+                  <span style={{ fontSize: 11, color: "var(--muted)" }}>{clockText}</span>
+                </div>
+              ) : (
+                <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                    <StickerBadge stickerId={stickerId} size={20} />
+                    <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: "-0.01em" }}>
+                      Media Island
+                    </span>
+                  </div>
+
+                  {idleStyle === "eyes" && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                      <span
+                        className="idle-eye"
+                        style={{ width: 6, height: 9, borderRadius: 99, background: "var(--accent)" }}
+                      />
+                      <span
+                        className="idle-eye"
+                        style={{
+                          width: 6,
+                          height: 9,
+                          borderRadius: 99,
+                          background: "var(--accent)",
+                          animationDelay: "0.08s",
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {idleStyle === "wave" && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 2.5 }}>
+                      {[4, 8, 5, 9, 4].map((px, i) => (
+                        <span
+                          key={i}
+                          style={{ width: 2, height: px, borderRadius: 2, background: "var(--accent)", opacity: 0.75 }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {idleStyle === "clock" && (
+                    <span style={{ fontSize: 11, color: "var(--muted)", fontWeight: 500 }}>
+                      {clockText}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* EXPANDED NOTCH WORKSPACE */
+            <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+              {/* TOP HEADER (Draggable) */}
+              <div
+                onPointerDown={startDragWindow}
+                style={{
+                  height: 44,
+                  padding: "0 14px",
+                  borderBottom: "1px solid rgba(255,255,255,0.07)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  cursor: "grab",
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                  <span
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: 8,
+                      background: "var(--accent-soft)",
+                      border: "1px solid var(--accent-border)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <ModuleIcon name={currentManifest.icon} size={14} />
+                  </span>
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.1 }}>
+                      {currentManifest.name}
+                    </div>
+                    <div style={{ fontSize: 10, color: "var(--muted)" }}>
+                      {currentManifest.shortName} · {currentManifest.defaultShortcut || "Dock"}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+                  {systemStatus?.hasBattery && systemStatus.batteryPct >= 0 && (
+                    <div
+                      title={systemStatus.pluggedIn ? "Plugged in" : "On battery"}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        fontSize: 11,
+                        padding: "3px 8px",
+                        borderRadius: 99,
+                        background: "rgba(255,255,255,0.05)",
+                        color: systemStatus.batteryPct < 20 && !systemStatus.pluggedIn ? "var(--danger)" : "var(--text)",
+                      }}
+                    >
+                      {systemStatus.pluggedIn ? <BatteryCharging size={12} color="#10b981" /> : <Battery size={12} />}
+                      <span>{Math.round(systemStatus.batteryPct)}%</span>
+                    </div>
+                  )}
+
+                  {settings?.customPosition && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      style={{ width: 28, height: 28 }}
+                      title="Snap back to Top-Center"
+                      onClick={() => window.island.snapToTopCenter()}
+                    >
+                      <LocateFixed size={13} />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 28, height: 28 }}
+                    title="Quick accent color"
+                    onClick={() => {
+                      setShowColorPicker((v) => !v);
+                      setShowCustomizeDock(false);
+                    }}
+                  >
+                    <Palette size={13} style={{ color: "var(--accent)" }} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 28, height: 28 }}
+                    title="Settings"
+                    onClick={() => window.island.openSettings()}
+                  >
+                    <Settings size={13} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 28, height: 28 }}
+                    title="Turn off Island overlay (reopen from tray or shortcut)"
+                    onClick={() => {
+                      setExpanded(false);
+                      window.island.hideIsland();
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+
+                  {showColorPicker && (
+                    <div
+                      className="card"
+                      style={{
+                        position: "absolute",
+                        top: 34,
+                        right: 40,
+                        zIndex: 40,
+                        display: "flex",
+                        gap: 7,
+                        padding: 8,
+                        background: "#12151e",
+                      }}
+                    >
+                      {QUICK_ACCENTS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => {
+                            window.island.updateSettings({ accentColor: hex });
+                            setShowColorPicker(false);
+                          }}
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 99,
+                            background: hex,
+                            border: settings?.accentColor === hex ? "2px solid #fff" : "none",
+                            cursor: "pointer",
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* MAIN MODULE CONTENT AREA */}
+              <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 14px" }}>
+                <Suspense
+                  fallback={
+                    <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: "var(--muted)", fontSize: 12 }}>
+                      Loading {currentManifest.name}...
+                    </div>
+                  }
+                >
+                  {renderActiveModule()}
+                </Suspense>
+              </div>
+
+              {/* BOTTOM REORDERABLE DOCK */}
+              <div
+                style={{
+                  height: 48,
+                  padding: "0 12px",
+                  borderTop: "1px solid rgba(255,255,255,0.07)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  position: "relative",
+                  flexShrink: 0,
+                  overflowX: "auto",
+                }}
+              >
+                {enabledModules.map((modId) => {
+                  const man = MODULE_MANIFESTS.find((m) => m.id === modId);
+                  if (!man) return null;
+                  const active = activeModule === modId;
+                  const shortcut = settings?.shortcuts?.modules?.[modId] || man.defaultShortcut;
+                  return (
+                    <button
+                      key={modId}
+                      type="button"
+                      title={shortcut ? `${man.name} (${shortcut})` : man.name}
+                      onClick={() => setActiveModule(modId)}
+                      style={{
+                        height: 32,
+                        padding: active ? "0 10px" : "0 8px",
+                        borderRadius: 10,
+                        border: active ? "1px solid var(--accent-border)" : "1px solid transparent",
+                        background: active ? "var(--accent-soft)" : "transparent",
+                        color: active ? "#fff" : "var(--muted)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 11,
+                        fontWeight: active ? 600 : 500,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                        transition: "all 140ms ease",
+                      }}
+                    >
+                      <ModuleIcon name={man.icon} size={14} />
+                      {active && <span>{man.shortName}</span>}
+                    </button>
+                  );
+                })}
+
+                <div style={{ flex: 1 }} />
+
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ width: 30, height: 30, flexShrink: 0 }}
+                  title="Customize & reorder modules"
+                  onClick={() => {
+                    setShowCustomizeDock((v) => !v);
+                    setShowColorPicker(false);
+                  }}
+                >
+                  <Plus size={14} />
+                </button>
+
+                {showCustomizeDock && (
+                  <div
+                    className="card"
+                    style={{
+                      position: "fixed",
+                      bottom: 56,
+                      right: 14,
+                      width: 290,
+                      maxHeight: 280,
+                      overflowY: "auto",
+                      background: "#12151e",
+                      zIndex: 50,
+                      boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>Customize Dock</span>
+                      <button
+                        type="button"
+                        className="pill-btn"
+                        onClick={() => setShowCustomizeDock(false)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      {(settings?.dockOrder ?? MODULE_MANIFESTS.map((m) => m.id)).map((modId: ModuleId) => {
+                        const man = MODULE_MANIFESTS.find((m) => m.id === modId);
+                        if (!man) return null;
+                        const enabled = enabledModules.includes(modId);
+                        return (
+                          <div
+                            key={modId}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              padding: "4px 6px",
+                              borderRadius: 8,
+                              background: "rgba(255,255,255,0.03)",
+                            }}
+                          >
+                            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, cursor: "pointer" }}>
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                onChange={() => toggleModuleVisibility(modId)}
+                              />
+                              <ModuleIcon name={man.icon} size={13} />
+                              <span>{man.name}</span>
+                            </label>
+                            <div style={{ display: "flex", gap: 2 }}>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                style={{ width: 22, height: 22 }}
+                                onClick={() => moveModuleInDock(modId, -1)}
+                              >
+                                <ChevronLeft size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                style={{ width: 22, height: 22 }}
+                                onClick={() => moveModuleInDock(modId, 1)}
+                              >
+                                <ChevronRight size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </motion.div>
+      </div>
+    </MotionConfig>
+  );
+};

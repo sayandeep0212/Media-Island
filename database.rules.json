@@ -3,9 +3,30 @@
     ".read": false,
     ".write": false,
     "rooms": {
+      ".read": false,
+      ".write": false,
       "$roomId": {
-        ".read": true,
-        ".write": true
+        ".read": "$roomId.length >= 6 && $roomId.length <= 64",
+        "desktopOnline": {
+          ".write": "$roomId.length >= 6",
+          ".validate": "newData.isBoolean()"
+        },
+        "heartbeatTs": {
+          ".write": "$roomId.length >= 6",
+          ".validate": "newData.isNumber()"
+        },
+        "state": {
+          ".write": "$roomId.length >= 6",
+          ".validate": "newData.hasChildren(['desktopVersion'])"
+        },
+        "activeClient": {
+          ".write": "$roomId.length >= 6 && (!data.exists() || !data.child('deviceId').exists() || data.child('deviceId').val() == newData.child('deviceId').val() || (now - data.child('ts').val()) > 45000)",
+          ".validate": "!newData.exists() || (newData.hasChildren(['deviceId', 'ts']) && newData.child('deviceId').isString() && newData.child('deviceId').val().length >= 4 && newData.child('deviceId').val().length <= 80)"
+        },
+        "command": {
+          ".write": "$roomId.length >= 6",
+          ".validate": "newData.hasChildren(['id', 'cmd', 'ts']) && newData.child('cmd').isString() && newData.child('cmd').val().length <= 40 && newData.child('ts').isNumber()"
+        }
       }
     }
   }
