@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v1.1.0)'
+        description: 'Release Tag (e.g. v2.0.0)'
         required: false
-        default: ''
+        default: 'v2.0.0'
 
 permissions:
   contents: write
@@ -30,46 +30,48 @@ jobs:
         with:
           node-version: 20
 
-      - name: Cache Electron Binaries
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Electron
         uses: actions/cache@v4
         with:
           path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/media-island-core/target
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-electron-${{ hashFiles('app/package.json') }}
+          key: ${{ runner.os }}-release-v2-${{ hashFiles('native/media-island-core/Cargo.lock', 'app/package.json') }}
           restore-keys: |
-            ${{ runner.os }}-electron-
+            ${{ runner.os }}-release-v2-
 
-      - name: Install root dependencies & build stickers
-        shell: pwsh
+      - name: Install Dependencies
         run: |
           npm ci || npm install --no-audit
-          npm run generate-stickers
+          npm --prefix app install --no-audit
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
 
-      - name: Sync Mobile Remote Assets to App
-        shell: pwsh
+      - name: Build Rust Sidecar & TypeScript/Vite Bundles
         run: |
-          Copy-Item -Recurse -Force mobile app/mobile
+          npm run build:sidecar
+          npm run typecheck
+          npm test
+          npm run build
 
-      - name: Package Chrome Extension
+      - name: Package Optional Extension Zip
         shell: pwsh
         run: |
           tar -a -c -f media-island-extension.zip -C extension .
 
-      - name: Install App Dependencies
-        working-directory: ./app
-        run: npm ci || npm install --no-audit
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
-
-      - name: Pre-seed Electron & NSIS Binary Caches
+      - name: Pre-seed Electron & NSIS Caches
         shell: pwsh
         run: |
           $electronCache = "$env:LOCALAPPDATA/electron/Cache"
           New-Item -ItemType Directory -Force -Path $electronCache | Out-Null
           $targetElectron = "$electronCache/electron-v33.4.11-win32-x64.zip"
           if (-not (Test-Path $targetElectron) -or (Get-Item $targetElectron).Length -lt 50000000) {
-            Write-Host "Pre-seeding Electron binary from high-speed mirror to avoid GitHub 504 timeouts..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron/v33.4.11/electron-v33.4.11-win32-x64.zip" -OutFile $targetElectron
           }
 
@@ -77,22 +79,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path $nsisCache | Out-Null
           $nsisResource = "$nsisCache/nsis-resources-3.4.1.7z"
           if (-not (Test-Path $nsisResource) -or (Get-Item $nsisResource).Length -lt 10000) {
-            Write-Host "Pre-seeding NSIS resources from mirror..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron-builder-binaries/nsis-resources-3.4.1/nsis-resources-3.4.1.7z" -OutFile $nsisResource
           }
           $nsisBin = "$nsisCache/nsis-3.0.4.1.7z"
           if (-not (Test-Path $nsisBin) -or (Get-Item $nsisBin).Length -lt 10000) {
-            Write-Host "Pre-seeding NSIS binary from mirror..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron-builder-binaries/nsis-3.0.4.1/nsis-3.0.4.1.7z" -OutFile $nsisBin
           }
 
-      - name: Build Windows Installer
+      - name: Package Windows Installer & Auto-Update Metadata
         working-directory: ./app
         run: npm run build:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
-          ELECTRON_BUILDER_BINARIES_MIRROR: "https://npmmirror.com/mirrors/electron-builder-binaries/"
 
       - name: Determine Tag Name
         id: vars
@@ -103,21 +101,22 @@ jobs:
             $tag = "${{ github.event.inputs.tag_name }}"
           }
           if ($tag -eq "" -or $tag -eq "main" -or $tag -eq "master") {
-            $tag = "v1.1.0"
+            $tag = "v2.0.0"
           }
           Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
 
-      - name: Create GitHub Release & Upload Assets
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.vars.outputs.tag }}
-          name: Media Island ${{ steps.vars.outputs.tag }} – Dynamic Island & Mobile Remote
+          name: Media Island ${{ steps.vars.outputs.tag }}
           draft: false
           prerelease: false
           generate_release_notes: true
           files: |
             app/release/*.exe
             app/release/*.blockmap
+            app/release/latest.yml
             media-island-extension.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

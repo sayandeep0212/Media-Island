@@ -7,8 +7,8 @@ on:
     branches: [ main, master ]
 
 jobs:
-  validate:
-    name: Code & Syntax Validation
+  validate-ts-and-tests:
+    name: Typecheck, Unit Tests & Web Bundles
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,27 +20,27 @@ jobs:
           node-version: 20
           cache: 'npm'
 
-      - name: Install root dependencies
-        run: npm ci || npm install --no-audit
+      - name: Install dependencies
+        run: |
+          npm ci || npm install --no-audit
+          npm --prefix app install --no-audit
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
 
-      - name: Validate JavaScript Syntax
-        run: |
-          node -c app/main.js
-          node -c app/preload.js
-          node -c app/stickers.js
-          node -c app/firebase-sync.js
-          node -c mobile/app.js
-          node -c mobile/stickers-data.js
-          node -c extension/background.js
-          node -c extension/content.js
+      - name: TypeScript Strict Check
+        run: npm run typecheck
 
-      - name: Verify Stickers Generator
+      - name: Run Unit & Integration Tests
+        run: npm test
+
+      - name: Build Desktop Main/Renderer & Mobile PWA
+        run: npm run build
+
+      - name: Verify Stickers Catalog
         run: node scripts/generate-stickers.js
 
   build-windows:
-    name: Build Windows Application
+    name: Build Rust Sidecar, Test & Windows NSIS Installer
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -51,37 +51,45 @@ jobs:
         with:
           node-version: 20
 
-      - name: Cache Electron Binaries
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo & Electron
         uses: actions/cache@v4
         with:
           path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/media-island-core/target
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: ${{ runner.os }}-electron-${{ hashFiles('app/package.json') }}
+          key: ${{ runner.os }}-mi-v2-${{ hashFiles('native/media-island-core/Cargo.lock', 'app/package.json') }}
           restore-keys: |
-            ${{ runner.os }}-electron-
+            ${{ runner.os }}-mi-v2-
 
-      - name: Sync Mobile Assets
-        shell: pwsh
+      - name: Install Dependencies
         run: |
-          if (-not (Test-Path app/mobile)) {
-            Copy-Item -Recurse -Force mobile app/mobile
-          }
-
-      - name: Install App Dependencies
-        working-directory: ./app
-        run: npm ci || npm install --no-audit
+          npm ci || npm install --no-audit
+          npm --prefix app install --no-audit
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
 
-      - name: Pre-seed Electron & NSIS Binary Caches
+      - name: Build Native Sidecar (GSMTC + WASAPI + Core Audio)
+        run: npm run build:sidecar
+
+      - name: Run Typecheck, Windows Tests & App Build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Pre-seed Electron & NSIS Caches
         shell: pwsh
         run: |
           $electronCache = "$env:LOCALAPPDATA/electron/Cache"
           New-Item -ItemType Directory -Force -Path $electronCache | Out-Null
           $targetElectron = "$electronCache/electron-v33.4.11-win32-x64.zip"
           if (-not (Test-Path $targetElectron) -or (Get-Item $targetElectron).Length -lt 50000000) {
-            Write-Host "Pre-seeding Electron binary from high-speed mirror to avoid GitHub 504 timeouts..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron/v33.4.11/electron-v33.4.11-win32-x64.zip" -OutFile $targetElectron
           }
 
@@ -89,22 +97,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path $nsisCache | Out-Null
           $nsisResource = "$nsisCache/nsis-resources-3.4.1.7z"
           if (-not (Test-Path $nsisResource) -or (Get-Item $nsisResource).Length -lt 10000) {
-            Write-Host "Pre-seeding NSIS resources from mirror..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron-builder-binaries/nsis-resources-3.4.1/nsis-resources-3.4.1.7z" -OutFile $nsisResource
           }
           $nsisBin = "$nsisCache/nsis-3.0.4.1.7z"
           if (-not (Test-Path $nsisBin) -or (Get-Item $nsisBin).Length -lt 10000) {
-            Write-Host "Pre-seeding NSIS binary from mirror..."
             Invoke-WebRequest -Uri "https://cdn.npmmirror.com/binaries/electron-builder-binaries/nsis-3.0.4.1/nsis-3.0.4.1.7z" -OutFile $nsisBin
           }
 
-      - name: Build Windows Installer
+      - name: Package Windows NSIS Installer
         working-directory: ./app
         run: npm run build:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/"
-          ELECTRON_BUILDER_BINARIES_MIRROR: "https://npmmirror.com/mirrors/electron-builder-binaries/"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
