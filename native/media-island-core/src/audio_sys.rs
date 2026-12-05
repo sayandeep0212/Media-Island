@@ -91,16 +91,33 @@ fn filetime_to_u64(ft: FILETIME) -> u64 {
 
 pub fn get_cpu_usage_pct() -> f32 {
     unsafe {
-        let mut idle = FILETIME::default();
-        let mut kernel = FILETIME::default();
-        let mut user = FILETIME::default();
-        if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_err() {
-            return 0.0;
-        }
-        let i = filetime_to_u64(idle);
-        let k = filetime_to_u64(kernel);
-        let u = filetime_to_u64(user);
+        let read_times = || -> Option<(u64, u64, u64)> {
+            let mut idle = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_err() {
+                return None;
+            }
+            Some((
+                filetime_to_u64(idle),
+                filetime_to_u64(kernel),
+                filetime_to_u64(user),
+            ))
+        };
+
         let mut prev = PREV_CPU.lock().unwrap();
+        if prev.is_none() {
+            if let Some(first) = read_times() {
+                *prev = Some(first);
+                drop(prev);
+                std::thread::sleep(Duration::from_millis(90));
+                prev = PREV_CPU.lock().unwrap();
+            }
+        }
+
+        let Some((i, k, u)) = read_times() else {
+            return 0.0;
+        };
         let pct = if let Some((pi, pk, pu)) = *prev {
             let di = i.saturating_sub(pi);
             let dk = k.saturating_sub(pk);
@@ -290,11 +307,34 @@ fn get_wifi_ssid() -> String {
     }
 }
 
+fn utf16_array_to_string(slice: &[u16]) -> String {
+    let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    String::from_utf16_lossy(&slice[..end]).trim().to_string()
+}
+
+fn is_virtual_adapter(desc: &str, alias: &str) -> bool {
+    let combined = format!("{} {}", desc, alias).to_lowercase();
+    combined.contains("virtual")
+        || combined.contains("vmware")
+        || combined.contains("vbox")
+        || combined.contains("hyper-v")
+        || combined.contains("vethernet")
+        || combined.contains("loopback")
+        || combined.contains("teredo")
+        || combined.contains("tap-")
+        || combined.contains("tun")
+        || combined.contains("wintun")
+        || combined.contains("bluetooth")
+}
+
 fn get_network_stats() -> (u64, u64, u64, String, String) {
+    let ssid = get_wifi_ssid();
     let mut rx_total = 0u64;
     let mut tx_total = 0u64;
-    let mut link_mbps = 0u64;
-    let mut net_type = "Offline".to_string();
+    let mut wifi_link_mbps = 0u64;
+    let mut eth_link_mbps = 0u64;
+    let mut wifi_rx = 0u64;
+    let mut wifi_tx = 0u64;
 
     unsafe {
         let mut table_ptr: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
@@ -303,44 +343,58 @@ fn get_network_stats() -> (u64, u64, u64, String, String) {
             let rows: &[MIB_IF_ROW2] =
                 std::slice::from_raw_parts((*table_ptr).Table.as_ptr(), num);
             for row in rows {
-                // OperStatus == IfOperStatusUp (1), skip software loopback (24) & tunnel (131)
-                if row.OperStatus.0 == 1 && row.Type != 24 && row.Type != 131 && !row.InterfaceAndOperStatusFlags._bitfield & 0x1 == 0 {
-                    rx_total = rx_total.saturating_add(row.InOctets);
-                    tx_total = tx_total.saturating_add(row.OutOctets);
-                    let mbps = row.ReceiveLinkSpeed / 1_000_000;
-                    if mbps > link_mbps {
-                        link_mbps = mbps;
-                        net_type = if row.Type == 71 {
-                            "Wi-Fi".to_string()
-                        } else if row.Type == 6 {
-                            "Ethernet".to_string()
-                        } else {
-                            "Network".to_string()
-                        };
-                    }
+                if row.OperStatus.0 != 1 || row.Type == 24 || row.Type == 131 {
+                    continue;
                 }
+                let is_hw = (row.InterfaceAndOperStatusFlags._bitfield & 0x1) != 0;
+                if !is_hw {
+                    continue;
+                }
+                let desc = utf16_array_to_string(&row.Description);
+                let alias = utf16_array_to_string(&row.Alias);
+                if is_virtual_adapter(&desc, &alias) {
+                    continue;
+                }
+
+                let mbps = row.ReceiveLinkSpeed / 1_000_000;
+                if row.Type == 71 {
+                    wifi_rx = wifi_rx.saturating_add(row.InOctets);
+                    wifi_tx = wifi_tx.saturating_add(row.OutOctets);
+                    if mbps > wifi_link_mbps {
+                        wifi_link_mbps = mbps;
+                    }
+                } else if row.Type == 6 && mbps > eth_link_mbps {
+                    eth_link_mbps = mbps;
+                }
+
+                rx_total = rx_total.saturating_add(row.InOctets);
+                tx_total = tx_total.saturating_add(row.OutOctets);
             }
             FreeMibTable(table_ptr as *const _);
         }
     }
 
+    let (net_type, link_mbps, sample_rx, sample_tx) = if !ssid.is_empty() || wifi_link_mbps > 0 {
+        ("Wi-Fi".to_string(), wifi_link_mbps, wifi_rx.max(rx_total), wifi_tx.max(tx_total))
+    } else if eth_link_mbps > 0 {
+        ("Ethernet".to_string(), eth_link_mbps, rx_total, tx_total)
+    } else if rx_total > 0 {
+        ("Network".to_string(), 0, rx_total, tx_total)
+    } else {
+        ("Offline".to_string(), 0, 0, 0)
+    };
+
     let mut prev = PREV_NET.lock().unwrap();
     let (down_bps, up_bps) = if let Some((prx, ptx, pat)) = *prev {
         let secs = pat.elapsed().as_secs_f64().max(0.2);
         (
-            ((rx_total.saturating_sub(prx)) as f64 / secs) as u64,
-            ((tx_total.saturating_sub(ptx)) as f64 / secs) as u64,
+            ((sample_rx.saturating_sub(prx)) as f64 / secs) as u64,
+            ((sample_tx.saturating_sub(ptx)) as f64 / secs) as u64,
         )
     } else {
         (0, 0)
     };
-    *prev = Some((rx_total, tx_total, Instant::now()));
-
-    let ssid = if net_type == "Wi-Fi" {
-        get_wifi_ssid()
-    } else {
-        String::new()
-    };
+    *prev = Some((sample_rx, sample_tx, Instant::now()));
 
     (down_bps, up_bps, link_mbps, net_type, ssid)
 }
@@ -625,6 +679,14 @@ pub fn system_power(action: &str) -> bool {
         },
         "sleep" => Command::new("rundll32.exe")
             .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+            .spawn()
+            .is_ok(),
+        "shutdown" => Command::new("shutdown.exe")
+            .args(["/s", "/t", "3", "/c", "Media Island Remote Shutdown"])
+            .spawn()
+            .is_ok(),
+        "restart" => Command::new("shutdown.exe")
+            .args(["/r", "/t", "3", "/c", "Media Island Remote Restart"])
             .spawn()
             .is_ok(),
         _ => false,

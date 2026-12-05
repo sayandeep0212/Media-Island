@@ -45,9 +45,11 @@ contextBridge.exposeInMainWorld("island", {
   setBrightness: (level: number) => ipcRenderer.invoke("system:set-brightness", level),
   listAudioDevices: () => ipcRenderer.invoke("system:audio-devices"),
   setAudioDevice: (deviceId: string) => ipcRenderer.invoke("system:set-audio-device", deviceId),
-  systemPower: (action: "lock" | "sleep") => ipcRenderer.invoke("system:power", action),
+  systemPower: (action: "lock" | "sleep" | "shutdown" | "restart") =>
+    ipcRenderer.invoke("system:power", action),
   launchPinnedApp: (appId: string) => ipcRenderer.invoke("system:launch-pinned", appId),
   resolveAppIcons: () => ipcRenderer.invoke("system:resolve-app-icons"),
+  captureScreenshot: () => ipcRenderer.invoke("system:capture-screenshot"),
 
   // Glow
   setGlowConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("glow:update", patch),
@@ -74,6 +76,7 @@ contextBridge.exposeInMainWorld("island", {
 
   weatherGet: (force?: boolean) => ipcRenderer.invoke("weather:get", Boolean(force)),
   weatherSearch: (q: string) => ipcRenderer.invoke("weather:search", q),
+  weatherDetectLocation: () => ipcRenderer.invoke("weather:detect-location"),
 
   currencyGet: (force?: boolean) => ipcRenderer.invoke("currency:get", Boolean(force)),
 
@@ -107,6 +110,11 @@ contextBridge.exposeInMainWorld("island", {
 
   aiUsageGet: (force?: boolean) => ipcRenderer.invoke("ai-usage:get", Boolean(force)),
 
+  assistantGetHistory: () => ipcRenderer.invoke("assistant:history"),
+  assistantSend: (payload: { prompt?: string; audioBase64?: string; audioMime?: string }) =>
+    ipcRenderer.invoke("assistant:send", payload),
+  assistantClear: () => ipcRenderer.invoke("assistant:clear"),
+
   // Event subscriptions (cleanly return unsubscribe callbacks)
   on: (channel: string, listener: (payload: any) => void) => {
     const allowed = new Set([
@@ -127,6 +135,8 @@ contextBridge.exposeInMainWorld("island", {
       "shell:toggle-expand",
       "shell:fullscreen-state",
       "remote:status",
+      "assistant:changed",
+      "screenshot:changed",
     ]);
     if (!allowed.has(channel)) return () => {};
     const handler = (_event: unknown, payload: any) => listener(payload);

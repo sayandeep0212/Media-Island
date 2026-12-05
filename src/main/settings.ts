@@ -107,6 +107,10 @@ export const SettingsSchema = z.object({
       country: "India",
     }),
   weatherUnit: z.enum(["c", "f"]).default("c"),
+  weatherAutoDetect: z.boolean().default(true),
+  groqApiKey: z.string().max(300).default(""),
+  geminiApiKey: z.string().max(300).default(""),
+  aiPrimaryProvider: z.enum(["groq", "gemini"]).default("groq"),
   enabledModules: z.array(ModuleIdSchema).default(DEFAULT_DOCK_ORDER),
   dockOrder: z.array(ModuleIdSchema).default(DEFAULT_DOCK_ORDER),
   priorityMediaApps: z.array(z.string()).default(["spotify", "chrome", "msedge", "vlc"]),
@@ -324,7 +328,13 @@ export class SettingsStore {
   }
 
   exportSanitized(): Record<string, unknown> {
-    const { pairedDevices: _p, pairingSecret: _s, ...rest } = this.settings;
+    const {
+      pairedDevices: _p,
+      pairingSecret: _s,
+      groqApiKey: _g,
+      geminiApiKey: _gem,
+      ...rest
+    } = this.settings;
     return rest;
   }
 

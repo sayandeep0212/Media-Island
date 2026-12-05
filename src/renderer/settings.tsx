@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
+  Bot,
   Download,
   Keyboard,
   Monitor,
@@ -19,10 +20,13 @@ import { getStickersList } from "./components/StickerBadge";
 import type { StickerEntry } from "./types";
 import "./styles.css";
 
-type SettingsTab = "general" | "appearance" | "media" | "shortcuts" | "mobile" | "backup";
+type SettingsTab = "general" | "appearance" | "media" | "ai" | "shortcuts" | "mobile" | "backup";
 
 const SettingsApp: React.FC = () => {
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    const p = new URLSearchParams(window.location.search).get("tab");
+    return (p as SettingsTab) || "general";
+  });
   const [settings, setSettings] = useState<any>(null);
   const [displays, setDisplays] = useState<any[]>([]);
   const [pairing, setPairing] = useState<any>(null);
@@ -60,6 +64,7 @@ const SettingsApp: React.FC = () => {
     { id: "general", label: "General & Behavior", icon: <Monitor size={15} /> },
     { id: "appearance", label: "Appearance & Glow", icon: <Palette size={15} /> },
     { id: "media", label: "Media Sources", icon: <Activity size={15} /> },
+    { id: "ai", label: "AI Chat & Voice Keys", icon: <Bot size={15} /> },
     { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={15} /> },
     { id: "mobile", label: "Mobile Pairing", icon: <Smartphone size={15} /> },
     { id: "backup", label: "Backup & Diagnostics", icon: <ShieldAlert size={15} /> },
@@ -379,6 +384,53 @@ const SettingsApp: React.FC = () => {
                   Save Media Preferences
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "ai" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <h2 style={{ fontSize: 18 }}>AI Chat & Voice Assistant Keys</h2>
+            <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
+                Configure both keys for automatic quota failover: when one provider reaches its rate limit or quota, Media Island automatically switches to the other provider for both Desktop and Mobile commands. Keys stay local on your PC and are never exported or sent to the phone browser.
+              </div>
+
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 13 }}>Primary AI Provider</span>
+                <select
+                  className="text-input"
+                  value={settings.aiPrimaryProvider || "groq"}
+                  onChange={(e) => update({ aiPrimaryProvider: e.target.value })}
+                >
+                  <option value="groq">Groq first (failover to Gemini)</option>
+                  <option value="gemini">Gemini first (failover to Groq)</option>
+                </select>
+              </label>
+
+              <label style={{ fontSize: 12.5 }}>
+                Groq API Key (gsk_...)
+                <input
+                  type="password"
+                  className="text-input"
+                  style={{ width: "100%", marginTop: 5 }}
+                  placeholder="gsk_..."
+                  value={settings.groqApiKey || ""}
+                  onChange={(e) => update({ groqApiKey: e.target.value })}
+                />
+              </label>
+
+              <label style={{ fontSize: 12.5 }}>
+                Gemini API Key (AIza...)
+                <input
+                  type="password"
+                  className="text-input"
+                  style={{ width: "100%", marginTop: 5 }}
+                  placeholder="AIza..."
+                  value={settings.geminiApiKey || ""}
+                  onChange={(e) => update({ geminiApiKey: e.target.value })}
+                />
+              </label>
             </div>
           </div>
         )}

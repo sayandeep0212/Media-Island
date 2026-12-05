@@ -268,4 +268,11 @@ export class RemoteTransport {
       this.config.room
     )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(this.config.token)}`;
   }
+
+  getScreenshotDownloadUrl(): string {
+    if (!this.config.lanUrl) return "";
+    return `${this.config.lanUrl}/api/screenshot/latest?room=${encodeURIComponent(
+      this.config.room
+    )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(this.config.token)}`;
+  }
 }

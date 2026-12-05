@@ -318,7 +318,7 @@ export class SidecarSupervisor extends EventEmitter {
     return Boolean(res.ok);
   }
 
-  async systemPower(action: "lock" | "sleep"): Promise<boolean> {
+  async systemPower(action: "lock" | "sleep" | "shutdown" | "restart"): Promise<boolean> {
     const res = await this.request<{ ok?: boolean }>({ type: "system_power", action });
     return Boolean(res.ok);
   }

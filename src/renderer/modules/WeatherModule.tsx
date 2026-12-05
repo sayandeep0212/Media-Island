@@ -52,6 +52,7 @@ export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
               style={{ textAlign: "left", display: "flex", justifyContent: "space-between" }}
               onClick={async () => {
                 await window.island.updateSettings({
+                  weatherAutoDetect: false,
                   weatherLocation: {
                     name: r.name,
                     country: r.country,
@@ -94,10 +95,22 @@ export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span style={{ fontSize: 14, fontWeight: 700 }}>{weather.locationName}</span>
             <button type="button" className="pill-btn" onClick={() => setSearching(true)}>
               <MapPin size={11} /> Change City
+            </button>
+            <button
+              type="button"
+              className={`pill-btn ${settings?.weatherAutoDetect ? "active" : ""}`}
+              title="Use actual device location"
+              onClick={async () => {
+                await window.island.updateSettings({ weatherAutoDetect: true });
+                await window.island.weatherDetectLocation();
+                window.island.weatherGet(true).then(setWeather);
+              }}
+            >
+              Auto Location
             </button>
           </div>
           <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 3 }}>

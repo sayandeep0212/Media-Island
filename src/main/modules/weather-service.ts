@@ -61,6 +61,7 @@ export function describeWeatherCode(code: number): string {
 export class WeatherService {
   private cacheFile: string;
   private cached: WeatherForecastSnapshot | null = null;
+  private hasAutoDetectedThisSession = false;
 
   constructor(
     userDataDir: string,
@@ -68,6 +69,60 @@ export class WeatherService {
   ) {
     this.cacheFile = path.join(userDataDir, "weather-cache.json");
     this.cached = this.loadCache();
+  }
+
+  async detectDeviceLocation(): Promise<CitySearchResult | null> {
+    const tryEndpoints = [
+      async (): Promise<CitySearchResult | null> => {
+        const r = await fetch("https://ipwho.is/");
+        if (!r.ok) return null;
+        const j = (await r.json()) as any;
+        if (j?.success && typeof j.latitude === "number" && typeof j.longitude === "number") {
+          return {
+            name: String(j.city || j.region || "Current Location"),
+            country: String(j.country || ""),
+            latitude: Number(j.latitude),
+            longitude: Number(j.longitude),
+          };
+        }
+        return null;
+      },
+      async (): Promise<CitySearchResult | null> => {
+        const r = await fetch("https://ipapi.co/json/");
+        if (!r.ok) return null;
+        const j = (await r.json()) as any;
+        if (typeof j?.latitude === "number" && typeof j?.longitude === "number") {
+          return {
+            name: String(j.city || j.region || "Current Location"),
+            country: String(j.country_name || j.country || ""),
+            latitude: Number(j.latitude),
+            longitude: Number(j.longitude),
+          };
+        }
+        return null;
+      },
+    ];
+
+    for (const attempt of tryEndpoints) {
+      try {
+        const loc = await attempt();
+        if (loc) {
+          this.settingsStore.update({
+            weatherAutoDetect: true,
+            weatherLocation: {
+              name: loc.name,
+              country: loc.country,
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+            },
+          });
+          return loc;
+        }
+      } catch {
+        // try fallback provider
+      }
+    }
+    return null;
   }
 
   private loadCache(): WeatherForecastSnapshot | null {
@@ -108,6 +163,14 @@ export class WeatherService {
   }
 
   async getWeather(forceRefresh = false): Promise<WeatherForecastSnapshot | null> {
+    if (
+      this.settingsStore.get().weatherAutoDetect &&
+      (!this.hasAutoDetectedThisSession || forceRefresh)
+    ) {
+      this.hasAutoDetectedThisSession = true;
+      await this.detectDeviceLocation().catch(() => null);
+    }
+
     const loc = this.settingsStore.get().weatherLocation;
     const isFresh =
       this.cached &&

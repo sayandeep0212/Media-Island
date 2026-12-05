@@ -16,6 +16,7 @@ export const ModuleIdSchema = z.enum([
   "quick-actions",
   "screentime",
   "ai-usage",
+  "assistant",
 ]);
 
 export type ModuleId = z.infer<typeof ModuleIdSchema>;
@@ -181,8 +182,29 @@ export const RemoteCommandSchema = z.discriminatedUnion("cmd", [
     id: z.string().max(80).optional(),
   }),
   z.object({
-    cmd: z.enum(["toggleGlow", "toggleSleepBlackout", "lockPc", "sleepPc", "toggleIsland"]),
+    cmd: z.enum([
+      "toggleGlow",
+      "toggleSleepBlackout",
+      "lockPc",
+      "sleepPc",
+      "restartPc",
+      "shutdownPc",
+      "captureScreenshot",
+      "toggleIsland",
+    ]),
     value: z.unknown().optional(),
+    deviceId: z.string().min(4).max(80).optional(),
+    token: z.string().max(128).optional(),
+    ts: z.number().optional(),
+    id: z.string().max(80).optional(),
+  }),
+  z.object({
+    cmd: z.literal("aiCommand"),
+    value: z.object({
+      prompt: z.string().max(8000).optional().default(""),
+      audioBase64: z.string().max(2_500_000).optional(),
+      audioMime: z.string().max(80).optional().default("audio/webm"),
+    }),
     deviceId: z.string().min(4).max(80).optional(),
     token: z.string().max(128).optional(),
     ts: z.number().optional(),

@@ -34,6 +34,7 @@ const QuickActionsModule = React.lazy(() => import("../modules/QuickActionsModul
 const ScreenTimeModule = React.lazy(() => import("../modules/ScreenTimeModule"));
 const DropModule = React.lazy(() => import("../modules/DropModule"));
 const AiUsageModule = React.lazy(() => import("../modules/AiUsageModule"));
+const AssistantModule = React.lazy(() => import("../modules/AssistantModule"));
 
 const COLLAPSED_WIDTH = 248;
 const COMPACT_WIDTH = 344;
@@ -281,6 +282,8 @@ export const NotchShell: React.FC = () => {
         return <ScreenTimeModule settings={settings} />;
       case "drop":
         return <DropModule />;
+      case "assistant":
+        return <AssistantModule settings={settings} />;
       case "ai-usage":
         return <AiUsageModule settings={settings} />;
       default:

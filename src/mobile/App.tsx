@@ -1,16 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 import {
+  Bot,
+  Camera,
   Clipboard,
   Cpu,
   Download,
   Lock,
+  Mic,
+  MicOff,
   Moon,
   Music2,
   Pause,
   Play,
+  Power,
   QrCode,
   Repeat,
+  RotateCw,
   Send,
   Shuffle,
   SkipBack,
@@ -25,11 +31,20 @@ import {
 import { interpolatePlaybackPosition } from "@shared/media-ranking";
 import { loadPairingConfig, RemoteTransport } from "./transport";
 
-type MobileTab = "media" | "system" | "tools" | "drop";
+type MobileTab = "media" | "system" | "ai" | "tools" | "drop";
 
 function fmtTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
 }
 
 export const MobileApp: React.FC = () => {
@@ -51,7 +66,14 @@ export const MobileApp: React.FC = () => {
   const [noteBody, setNoteBody] = useState("");
   const [uploadMsg, setUploadMsg] = useState("");
   const [posSec, setPosSec] = useState(0);
+  const [confirmPower, setConfirmPower] = useState<"restart" | "shutdown" | null>(null);
+  const [capturingShot, setCapturingShot] = useState(false);
+  const [aiInput, setAiInput] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiRecording, setAiRecording] = useState(false);
 
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const transportRef = useRef<RemoteTransport | null>(null);
   const qrRegionId = "qr-reader-region";
 
@@ -379,18 +401,24 @@ export const MobileApp: React.FC = () => {
       {/* SCREEN 2: SYSTEM */}
       {tab === "system" && (
         <>
-          <div className="m-card" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, textAlign: "center" }}>
+          <div className="m-card" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, textAlign: "center" }}>
             <div>
-              <div style={{ fontSize: 11, color: "var(--muted)" }}>CPU</div>
-              <div style={{ fontSize: 19, fontWeight: 700 }}>{Math.round(sys?.cpuPct ?? 0)}%</div>
+              <div style={{ fontSize: 10.5, color: "var(--muted)" }}>CPU</div>
+              <div style={{ fontSize: 17, fontWeight: 700 }}>{Math.round(sys?.cpuPct ?? 0)}%</div>
             </div>
             <div>
-              <div style={{ fontSize: 11, color: "var(--muted)" }}>RAM</div>
-              <div style={{ fontSize: 19, fontWeight: 700 }}>{Math.round(sys?.ramPct ?? 0)}%</div>
+              <div style={{ fontSize: 10.5, color: "var(--muted)" }}>RAM</div>
+              <div style={{ fontSize: 17, fontWeight: 700 }}>{Math.round(sys?.ramPct ?? 0)}%</div>
             </div>
             <div>
-              <div style={{ fontSize: 11, color: "var(--muted)" }}>Battery</div>
-              <div style={{ fontSize: 19, fontWeight: 700 }}>
+              <div style={{ fontSize: 10.5, color: "var(--muted)" }}>{sys?.netType || "Net"}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {sys?.netSsid || (sys?.netLinkMbps ? `${sys.netLinkMbps}M` : "OK")}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10.5, color: "var(--muted)" }}>Battery</div>
+              <div style={{ fontSize: 17, fontWeight: 700 }}>
                 {sys?.hasBattery && sys.batteryPct >= 0 ? `${Math.round(sys.batteryPct)}%` : "AC"}
               </div>
             </div>
@@ -451,8 +479,105 @@ export const MobileApp: React.FC = () => {
               <Sliders size={14} /> Toggle PC Notch
             </button>
             <button type="button" className="m-pill" onClick={() => send("lockPc")}>
-              <Lock size={14} /> Lock PC
+              <Lock size={14} /> Lock
             </button>
+            <button type="button" className="m-pill" onClick={() => send("sleepPc")}>
+              <Moon size={14} /> Sleep
+            </button>
+            <button
+              type="button"
+              className="m-pill"
+              style={{ borderColor: "rgba(245,158,11,0.45)", color: "#fbbf24" }}
+              onClick={() => setConfirmPower("restart")}
+            >
+              <RotateCw size={14} /> Restart
+            </button>
+            <button
+              type="button"
+              className="m-pill"
+              style={{ borderColor: "rgba(244,63,94,0.45)", color: "#fb7185" }}
+              onClick={() => setConfirmPower("shutdown")}
+            >
+              <Power size={14} /> Shutdown
+            </button>
+          </div>
+
+          {confirmPower && (
+            <div className="m-card" style={{ borderColor: "var(--danger)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <span style={{ fontSize: 12.5 }}>
+                Confirm {confirmPower === "shutdown" ? "Shut Down" : "Restart"} laptop now?
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="m-pill" onClick={() => setConfirmPower(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="m-pill active"
+                  style={{ background: "rgba(244,63,94,0.28)", borderColor: "var(--danger)" }}
+                  onClick={() => {
+                    send(confirmPower === "shutdown" ? "shutdownPc" : "restartPc");
+                    setConfirmPower(null);
+                  }}
+                >
+                  Confirm
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* LIVE SCREENSHOT PREVIEW & PHONE DOWNLOAD (NOT SAVED ON PC) */}
+          <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>Laptop Screen Preview</div>
+                <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                  Captured in RAM only (not saved to laptop)
+                </div>
+              </div>
+              <button
+                type="button"
+                className="m-pill active"
+                onClick={async () => {
+                  setCapturingShot(true);
+                  await send("captureScreenshot");
+                  setTimeout(() => setCapturingShot(false), 1200);
+                }}
+              >
+                <Camera size={14} /> {capturingShot ? "Capturing..." : "Capture"}
+              </button>
+            </div>
+
+            {state?.screenshotMeta?.previewDataUrl && (
+              <>
+                <img
+                  src={state.screenshotMeta.previewDataUrl}
+                  alt="Laptop Screen Preview"
+                  style={{
+                    width: "100%",
+                    borderRadius: 12,
+                    border: "1px solid var(--border)",
+                  }}
+                />
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                    {new Date(state.screenshotMeta.capturedAt).toLocaleTimeString()} ·{" "}
+                    {state.screenshotMeta.width}×{state.screenshotMeta.height}
+                  </span>
+                  <a
+                    href={
+                      transportRef.current?.getScreenshotDownloadUrl() ||
+                      state.screenshotMeta.previewDataUrl
+                    }
+                    download={`media-island-screen-${state.screenshotMeta.id}.jpg`}
+                    className="m-pill active"
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Download size={13} /> Save to Phone
+                  </a>
+                </div>
+              </>
+            )}
           </div>
 
           {state?.pinnedApps?.length > 0 && (
@@ -472,6 +597,134 @@ export const MobileApp: React.FC = () => {
               </div>
             </div>
           )}
+        </>
+      )}
+
+      {/* SCREEN 3: AI CHAT & VOICE COMMANDS */}
+      {tab === "ai" && (
+        <>
+          <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8, minHeight: 280 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
+                <Bot size={15} color="var(--accent)" /> PC Voice & Chat Assistant
+              </span>
+              <span style={{ fontSize: 10.5, color: "var(--muted)" }}>Groq / Gemini failover</span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 340, overflowY: "auto" }}>
+              {!(state?.aiChat?.length) ? (
+                <div style={{ color: "var(--muted)", fontSize: 12, textAlign: "center", padding: "24px 8px" }}>
+                  Ask a question or command your laptop (e.g. "Open Spotify", "Restart laptop", "Pause music", "Take a screenshot").
+                </div>
+              ) : (
+                state.aiChat.map((m: any) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      alignSelf: m.role === "user" ? "flex-end" : "flex-start",
+                      maxWidth: "85%",
+                      background: m.role === "user" ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
+                      border: m.role === "user" ? "1px solid var(--accent-border)" : "1px solid var(--border)",
+                      borderRadius: 12,
+                      padding: "8px 10px",
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div>{m.text}</div>
+                    {m.actionsExecuted?.length > 0 && (
+                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                        {m.actionsExecuted.map((a: string, i: number) => (
+                          <span
+                            key={i}
+                            style={{ fontSize: 10, padding: "2px 6px", borderRadius: 6, background: "rgba(16,185,129,0.2)", color: "#34d399" }}
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {m.providerUsed && (
+                      <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3 }}>
+                        via {m.providerUsed}{m.failoverNotice ? ` · ${m.failoverNotice}` : ""}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const q = aiInput.trim();
+                if (!q || aiBusy) return;
+                setAiInput("");
+                setAiBusy(true);
+                try {
+                  await send("aiCommand", { value: { prompt: q } });
+                } finally {
+                  setAiBusy(false);
+                }
+              }}
+              style={{ display: "flex", gap: 6, marginTop: "auto" }}
+            >
+              <button
+                type="button"
+                className="m-pill"
+                style={{
+                  background: aiRecording ? "rgba(244,63,94,0.25)" : undefined,
+                  borderColor: aiRecording ? "var(--danger)" : undefined,
+                  color: aiRecording ? "#fb7185" : undefined,
+                }}
+                onClick={async () => {
+                  if (aiRecording && mediaRecRef.current) {
+                    mediaRecRef.current.stop();
+                    setAiRecording(false);
+                    return;
+                  }
+                  try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+                    const rec = new MediaRecorder(stream, { mimeType });
+                    audioChunksRef.current = [];
+                    rec.ondataavailable = (ev) => {
+                      if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+                    };
+                    rec.onstop = async () => {
+                      stream.getTracks().forEach((t) => t.stop());
+                      const blob = new Blob(audioChunksRef.current, { type: mimeType });
+                      if (blob.size < 400) return;
+                      setAiBusy(true);
+                      try {
+                        const buf = await blob.arrayBuffer();
+                        await send("aiCommand", {
+                          value: { prompt: "", audioBase64: arrayBufferToBase64(buf), audioMime: mimeType },
+                        });
+                      } finally {
+                        setAiBusy(false);
+                      }
+                    };
+                    mediaRecRef.current = rec;
+                    rec.start();
+                    setAiRecording(true);
+                  } catch {
+                    setAiRecording(false);
+                  }
+                }}
+              >
+                {aiRecording ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+              <input
+                className="m-input"
+                placeholder={aiBusy ? "Running on PC..." : aiRecording ? "Listening... tap Mic to send" : "Ask or command PC..."}
+                value={aiInput}
+                onChange={(e) => setAiInput(e.target.value)}
+              />
+              <button type="submit" className="m-pill active" disabled={aiBusy || !aiInput.trim()}>
+                <Send size={14} />
+              </button>
+            </form>
+          </div>
         </>
       )}
 
@@ -689,6 +942,14 @@ export const MobileApp: React.FC = () => {
         >
           <Cpu size={18} />
           <span>System</span>
+        </button>
+        <button
+          type="button"
+          className={`m-nav-btn ${tab === "ai" ? "active" : ""}`}
+          onClick={() => setTab("ai")}
+        >
+          <Bot size={18} />
+          <span>AI</span>
         </button>
         <button
           type="button"

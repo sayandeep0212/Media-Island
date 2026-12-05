@@ -141,6 +141,15 @@ export const MODULE_MANIFESTS: IslandModuleManifest[] = [
     description: "Send & receive files directly between PC and paired phone",
   },
   {
+    id: "assistant",
+    name: "AI Assistant",
+    shortName: "AI Chat",
+    icon: "Bot",
+    defaultShortcut: "Alt+Shift+C",
+    defaultEnabled: true,
+    description: "Voice & text AI command center with Groq/Gemini failover and app control",
+  },
+  {
     id: "ai-usage",
     name: "AI Coding",
     shortName: "AI Usage",

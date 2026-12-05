@@ -14,15 +14,29 @@ const WS_PORT = 47890;
 
 export function getLanAddress(): string {
   const ifaces = os.networkInterfaces();
-  for (const entries of Object.values(ifaces)) {
+  const candidates: Array<{ name: string; address: string; priority: number }> = [];
+  for (const [name, entries] of Object.entries(ifaces)) {
     if (!entries) continue;
+    const lower = name.toLowerCase();
+    const isVirtual =
+      lower.includes("virtual") ||
+      lower.includes("vbox") ||
+      lower.includes("vmware") ||
+      lower.includes("vethernet") ||
+      lower.includes("wsl") ||
+      lower.includes("loopback");
+    const isWifi = lower.includes("wi-fi") || lower.includes("wifi") || lower.includes("wlan");
+
     for (const entry of entries) {
       if (entry.family === "IPv4" && !entry.internal) {
-        return entry.address;
+        if (entry.address.startsWith("192.168.56.")) continue; // VirtualBox default host-only
+        const priority = isVirtual ? 0 : isWifi ? 3 : 2;
+        candidates.push({ name, address: entry.address, priority });
       }
     }
   }
-  return "127.0.0.1";
+  candidates.sort((a, b) => b.priority - a.priority);
+  return candidates[0]?.address || "127.0.0.1";
 }
 
 export interface LanServerDeps {
@@ -35,6 +49,7 @@ export interface LanServerDeps {
   logger: AppLogger;
   onRemoteCommand: (cmd: RemoteCommand) => void;
   getFullSyncState: () => Record<string, unknown>;
+  getLatestScreenshot?: () => { buffer: Buffer; mimeType: string; fileName: string } | null;
 }
 
 export class LanServer {
@@ -279,6 +294,32 @@ export class LanServer {
       const item = this.deps.dropStore.saveUploadFromPhone(fileName, buf);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, item }));
+      return;
+    }
+
+    if (pathname === "/api/screenshot/latest" && req.method === "GET") {
+      const room = reqUrl.searchParams.get("room") || String(req.headers["x-room-code"] || "");
+      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "lan-phone");
+      const token = reqUrl.searchParams.get("token") || String(req.headers["x-device-token"] || "");
+      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      if (!auth.ok) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: auth.reason }));
+        return;
+      }
+      const shot = this.deps.getLatestScreenshot?.();
+      if (!shot) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "No in-memory screenshot captured yet" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": shot.mimeType,
+        "Content-Length": shot.buffer.length,
+        "Content-Disposition": `attachment; filename="${shot.fileName}"`,
+        "Cache-Control": "no-store",
+      });
+      res.end(shot.buffer);
       return;
     }
 

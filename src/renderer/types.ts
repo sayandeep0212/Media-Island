@@ -54,9 +54,10 @@ export interface IslandApi {
   setBrightness(level: number): Promise<boolean>;
   listAudioDevices(): Promise<AudioDevice[]>;
   setAudioDevice(deviceId: string): Promise<boolean>;
-  systemPower(action: "lock" | "sleep"): Promise<boolean>;
+  systemPower(action: "lock" | "sleep" | "shutdown" | "restart"): Promise<boolean>;
   launchPinnedApp(appId: string): Promise<boolean>;
   resolveAppIcons(): Promise<Record<string, string>>;
+  captureScreenshot(): Promise<{ id: string; capturedAt: number; width: number; height: number; previewDataUrl: string } | null>;
 
   setGlowConfig(patch: Partial<GlowConfig>): Promise<GlowConfig>;
   loadStickersCatalog(): Promise<{ categories?: Record<string, { label: string }>; stickers: StickerEntry[] }>;
@@ -78,6 +79,7 @@ export interface IslandApi {
 
   weatherGet(force?: boolean): Promise<any>;
   weatherSearch(q: string): Promise<any[]>;
+  weatherDetectLocation(): Promise<any>;
 
   currencyGet(force?: boolean): Promise<any>;
 
@@ -104,6 +106,10 @@ export interface IslandApi {
   dropOpenFolder(): Promise<string>;
 
   aiUsageGet(force?: boolean): Promise<any>;
+
+  assistantGetHistory(): Promise<any[]>;
+  assistantSend(payload: { prompt?: string; audioBase64?: string; audioMime?: string }): Promise<any>;
+  assistantClear(): Promise<any[]>;
 
   on(channel: string, listener: (payload: any) => void): () => void;
 }

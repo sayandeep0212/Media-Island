@@ -2,6 +2,7 @@ import React from "react";
 import {
   Activity,
   ArrowLeftRight,
+  Bot,
   ClipboardList,
   Clock3,
   CloudSun,
@@ -9,6 +10,7 @@ import {
   FolderInput,
   Globe,
   LayoutGrid,
+  Link2,
   Music2,
   Send,
   Sparkles,
@@ -29,10 +31,12 @@ const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: 
   Clock3,
   ArrowLeftRight,
   Globe,
+  Link2,
   Zap,
   Activity,
   Send,
   Sparkles,
+  Bot,
 };
 
 export const ModuleIcon: React.FC<{

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --accent: #22d3ee;
   --accent-soft: rgba(34, 211, 238, 0.18);
   --accent-border: rgba(34, 211, 238, 0.42);
@@ -77,6 +78,12 @@ body,
   outline: none;
 }
 
+select.m-input,
+select.m-input option {
+  background-color: #10141d;
+  color: #f4f6fb;
+}
+
 .m-input:focus {
   border-color: var(--accent);
 }
@@ -92,7 +99,7 @@ body,
   backdrop-filter: blur(20px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
   gap: 4px;
   z-index: 40;

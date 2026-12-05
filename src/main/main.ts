@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   globalShortcut,
   ipcMain,
@@ -24,6 +25,7 @@ import { FirebaseSyncService } from "./firebase-sync";
 import { resolvePinnedAppIcons } from "./app-icons";
 import { AppLogger } from "./logger";
 import { MediaCoordinator } from "./media/coordinator";
+import { AiAssistantService, type AiActionDirective } from "./modules/ai-assistant-service";
 import { AiUsageService } from "./modules/ai-usage-service";
 import { ClipboardStore } from "./modules/clipboard-store";
 import { CurrencyService } from "./modules/currency-service";
@@ -179,11 +181,24 @@ let shelfStore: ShelfStore;
 let weatherService: WeatherService;
 let screenTimeStore: ScreenTimeStore;
 let aiUsageService: AiUsageService;
+let aiAssistant: AiAssistantService;
 let dropStore: DropStore;
 let linksStore: LinksStore;
 let currencyService: CurrencyService;
 let lanServer: LanServer;
 let firebaseSync: FirebaseSyncService;
+
+// Pure in-memory screenshot store (NEVER saved to laptop disk!)
+let latestScreenshot: {
+  id: string;
+  capturedAt: number;
+  width: number;
+  height: number;
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+  previewDataUrl: string;
+} | null = null;
 
 function getTargetDisplay(): Display {
   const displays = screen.getAllDisplays();
@@ -286,7 +301,182 @@ function buildFullSyncState() {
     dropOffers: dropStore.list().filter((d) => d.direction === "pc-to-phone"),
     lanUrl: lanServer?.getLanUrl() || "",
     desktopVersion: app.getVersion(),
+    screenshotMeta: latestScreenshot
+      ? {
+          id: latestScreenshot.id,
+          capturedAt: latestScreenshot.capturedAt,
+          width: latestScreenshot.width,
+          height: latestScreenshot.height,
+          previewDataUrl: latestScreenshot.previewDataUrl,
+        }
+      : null,
+    aiChat: aiAssistant?.getHistory().slice(-14) ?? [],
   };
+}
+
+async function captureInMemoryScreenshot() {
+  const display = getTargetDisplay();
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: 1280, height: 720 },
+  });
+  const picked =
+    sources.find((s) => s.display_id === String(display.id)) ?? sources[0];
+  if (!picked || picked.thumbnail.isEmpty()) {
+    return null;
+  }
+  const jpg = picked.thumbnail.toJPEG(78);
+  const size = picked.thumbnail.getSize();
+  const id = `shot_${Date.now()}`;
+  latestScreenshot = {
+    id,
+    capturedAt: Date.now(),
+    width: size.width,
+    height: size.height,
+    buffer: jpg,
+    mimeType: "image/jpeg",
+    fileName: `media-island-screen-${id}.jpg`,
+    previewDataUrl: `data:image/jpeg;base64,${jpg.toString("base64")}`,
+  };
+  const meta = {
+    id: latestScreenshot.id,
+    capturedAt: latestScreenshot.capturedAt,
+    width: latestScreenshot.width,
+    height: latestScreenshot.height,
+    previewDataUrl: latestScreenshot.previewDataUrl,
+  };
+  broadcastRenderer("screenshot:changed", meta);
+  pushRemoteSync();
+  return meta;
+}
+
+const SAFE_APP_TARGETS: Record<string, string> = {
+  spotify: "spotify:",
+  chrome: "chrome.exe",
+  edge: "msedge.exe",
+  msedge: "msedge.exe",
+  vscode: "code",
+  "vs code": "code",
+  whatsapp: "whatsapp:",
+  telegram: "tg:",
+  terminal: "wt.exe",
+  calculator: "calc.exe",
+  calc: "calc.exe",
+  files: "explorer.exe",
+  explorer: "explorer.exe",
+  notepad: "notepad.exe",
+  settings: "ms-settings:",
+};
+
+async function executeAssistantAction(act: AiActionDirective): Promise<string> {
+  switch (act.type) {
+    case "open_app": {
+      const q = String(act.target || "").trim().toLowerCase();
+      if (!q) return "";
+      const pinned = settingsStore
+        .get()
+        .pinnedApps.find((p) => p.id.toLowerCase() === q || p.name.toLowerCase() === q);
+      if (pinned) {
+        await sidecar.launchTarget(pinned.target);
+        return `Opened ${pinned.name}`;
+      }
+      if (/^https?:\/\//i.test(q)) {
+        await shell.openExternal(String(act.target));
+        return `Opened URL`;
+      }
+      for (const [alias, target] of Object.entries(SAFE_APP_TARGETS)) {
+        if (q.includes(alias)) {
+          await sidecar.launchTarget(target);
+          return `Opened ${alias}`;
+        }
+      }
+      return "";
+    }
+    case "media_control": {
+      const a = String(act.action || "playpause").toLowerCase();
+      if (a === "play" || a === "pause" || a === "playpause" || a === "next" || a === "prev" || a === "stop") {
+        await mediaCoordinator.dispatchControl(a);
+        return `Media: ${a}`;
+      }
+      return "";
+    }
+    case "system_control": {
+      const a = String(act.action || "").toLowerCase();
+      if (a === "set_volume" && typeof act.value === "number") {
+        await sidecar.setVolume(Math.max(0, Math.min(100, act.value)));
+        refreshSystemStatus();
+        return `Volume ${act.value}%`;
+      }
+      if (a === "mute") {
+        await sidecar.setMute(true);
+        refreshSystemStatus();
+        return "Muted audio";
+      }
+      if (a === "unmute") {
+        await sidecar.setMute(false);
+        refreshSystemStatus();
+        return "Unmuted audio";
+      }
+      if (a === "lock" || a === "sleep" || a === "restart" || a === "shutdown") {
+        await sidecar.systemPower(a);
+        return `Power: ${a}`;
+      }
+      if (a === "toggle_glow") {
+        const g = settingsStore.get().glow;
+        const u = settingsStore.update({ glow: { ...g, enabled: !g.enabled } });
+        syncGlowWindow();
+        broadcastRenderer("settings:changed", u);
+        return `Edge Glow ${u.glow.enabled ? "ON" : "OFF"}`;
+      }
+      if (a === "blackout") {
+        const g = settingsStore.get().glow;
+        const u = settingsStore.update({ glow: { ...g, sleepBlackout: !g.sleepBlackout } });
+        syncGlowWindow();
+        broadcastRenderer("settings:changed", u);
+        return `Blackout ${u.glow.sleepBlackout ? "ON" : "OFF"}`;
+      }
+      if (a === "switch_module" && typeof act.value === "string") {
+        currentActiveModule = act.value as ModuleId;
+        win?.webContents.send("shell:switch-module", act.value);
+        return `Switched to ${act.value}`;
+      }
+      return "";
+    }
+    case "capture_screenshot": {
+      const meta = await captureInMemoryScreenshot();
+      return meta ? "Captured screen preview" : "Screenshot failed";
+    }
+    case "timer_action": {
+      const a = String(act.action || "");
+      if (a === "start_pomodoro") {
+        timersStore.performAction({ kind: "pomodoro", action: "start" });
+        return "Started Focus timer";
+      }
+      if (a === "pause_pomodoro") {
+        timersStore.performAction({ kind: "pomodoro", action: "pause" });
+        return "Paused Focus timer";
+      }
+      if (a === "set_countdown" && typeof act.value === "number") {
+        timersStore.performAction({ kind: "countdown", action: "setMinutes", minutes: act.value });
+        timersStore.performAction({ kind: "countdown", action: "start" });
+        return `Started ${act.value}m timer`;
+      }
+      if (a === "add_water") {
+        timersStore.performAction({ kind: "water", action: "addGlass" });
+        return "+1 glass water";
+      }
+      return "";
+    }
+    case "create_note": {
+      if (act.body) {
+        notesStore.create(act.title || "AI Note", act.body);
+        return "Saved note";
+      }
+      return "";
+    }
+    default:
+      return "";
+  }
 }
 
 function pushRemoteSync(): void {
@@ -380,6 +570,23 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
       break;
     case "sleepPc":
       await sidecar.systemPower("sleep");
+      break;
+    case "restartPc":
+      await sidecar.systemPower("restart");
+      break;
+    case "shutdownPc":
+      await sidecar.systemPower("shutdown");
+      break;
+    case "captureScreenshot":
+      await captureInMemoryScreenshot();
+      break;
+    case "aiCommand":
+      await aiAssistant.handleInput({
+        prompt: cmd.value.prompt,
+        audioBase64: cmd.value.audioBase64,
+        audioMime: cmd.value.audioMime,
+        source: "mobile",
+      });
       break;
     case "toggleIsland":
       toggleIslandVisibility();
@@ -890,7 +1097,10 @@ function registerIpcHandlers(): void {
     await refreshAudioDevices();
     return ok;
   });
-  ipcMain.handle("system:power", (_ev, action: "lock" | "sleep") => sidecar.systemPower(action));
+  ipcMain.handle("system:power", (_ev, action: "lock" | "sleep" | "shutdown" | "restart") =>
+    sidecar.systemPower(action)
+  );
+  ipcMain.handle("system:capture-screenshot", () => captureInMemoryScreenshot());
   ipcMain.handle("system:launch-pinned", (_ev, appId: string) => {
     const match = settingsStore.get().pinnedApps.find((p) => p.id === appId);
     if (!match) return false;
@@ -950,6 +1160,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("weather:get", (_ev, force: boolean) => weatherService.getWeather(force));
   ipcMain.handle("weather:search", (_ev, q: string) => weatherService.searchCities(q));
+  ipcMain.handle("weather:detect-location", () => weatherService.detectDeviceLocation());
 
   ipcMain.handle("currency:get", (_ev, force: boolean) => currencyService.getRates(force));
 
@@ -988,6 +1199,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle("drop:open-folder", () => shell.openPath(dropStore.getReceiveDir()));
 
   ipcMain.handle("ai-usage:get", (_ev, force: boolean) => aiUsageService.getSummary(force));
+
+  ipcMain.handle("assistant:history", () => aiAssistant.getHistory());
+  ipcMain.handle("assistant:send", (_ev, payload: { prompt?: string; audioBase64?: string; audioMime?: string }) =>
+    aiAssistant.handleInput({ ...payload, source: "desktop" })
+  );
+  ipcMain.handle("assistant:clear", () => aiAssistant.clearHistory());
 }
 
 app.whenReady().then(async () => {
@@ -1013,6 +1230,11 @@ app.whenReady().then(async () => {
   weatherService = new WeatherService(userData, settingsStore);
   screenTimeStore = new ScreenTimeStore(userData, sidecar, settingsStore);
   aiUsageService = new AiUsageService(settingsStore);
+  aiAssistant = new AiAssistantService(settingsStore, executeAssistantAction);
+  aiAssistant.on("change", (history) => {
+    broadcastRenderer("assistant:changed", history);
+    pushRemoteSync();
+  });
   dropStore = new DropStore(app.getPath("downloads"));
   linksStore = new LinksStore(userData);
   currencyService = new CurrencyService(userData);
@@ -1029,6 +1251,14 @@ app.whenReady().then(async () => {
       handleRemoteCommand(c).catch(() => {});
     },
     getFullSyncState: () => buildFullSyncState(),
+    getLatestScreenshot: () =>
+      latestScreenshot
+        ? {
+            buffer: latestScreenshot.buffer,
+            mimeType: latestScreenshot.mimeType,
+            fileName: latestScreenshot.fileName,
+          }
+        : null,
   });
 
   firebaseSync = new FirebaseSyncService(security, logger, {
