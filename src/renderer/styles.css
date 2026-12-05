@@ -1,15 +1,16 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
 
 :root {
+  color-scheme: dark;
   --accent: #22d3ee;
   --accent-soft: rgba(34, 211, 238, 0.16);
   --accent-border: rgba(34, 211, 238, 0.38);
-  --surface: rgba(11, 13, 18, 0.94);
-  --surface-card: rgba(255, 255, 255, 0.045);
-  --surface-card-hover: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.1);
+  --surface: rgba(10, 13, 20, 0.965);
+  --surface-card: rgba(255, 255, 255, 0.055);
+  --surface-card-hover: rgba(255, 255, 255, 0.1);
+  --border: rgba(255, 255, 255, 0.12);
   --text: #f4f6fb;
-  --muted: #8b94a8;
+  --muted: #9aa4ba;
   --danger: #f43f5e;
   --ok: #10b981;
   --warn: #f59e0b;
@@ -24,12 +25,18 @@
 
 html,
 body {
+  color-scheme: dark;
   width: 100%;
   height: 100%;
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   color: var(--text);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
 }
 
 body.transparent-surface {
@@ -46,6 +53,16 @@ textarea,
 select {
   font-family: inherit;
   user-select: text;
+}
+
+select {
+  background-color: #131823;
+  color: var(--text);
+}
+
+select option {
+  background-color: #10141d;
+  color: #f4f6fb;
 }
 
 /* Custom sleek scrollbars */
@@ -76,9 +93,10 @@ select {
 /* Crisp obsidian glass without rectangular dark shadow bleed on transparent window */
 .notch-shell {
   background: var(--surface);
-  backdrop-filter: blur(28px) saturate(150%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
   border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -87,12 +105,12 @@ select {
 
 .notch-shell.collapsed-pill {
   border-radius: 999px;
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .notch-shell.expanded-panel {
   border-radius: 26px;
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .btn-icon {
@@ -100,7 +118,7 @@ select {
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border-radius: 10px;
   cursor: pointer;
@@ -108,7 +126,7 @@ select {
 }
 
 .btn-icon:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .btn-icon:active {
@@ -117,9 +135,10 @@ select {
 
 .card {
   background: var(--surface-card);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 14px;
   padding: 10px 12px;
+  color: var(--text);
 }
 
 .card-interactive {

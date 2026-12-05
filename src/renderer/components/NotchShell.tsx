@@ -7,6 +7,8 @@ import {
   ChevronRight,
   LocateFixed,
   Palette,
+  Pin,
+  PinOff,
   Plus,
   Settings,
   X,
@@ -57,6 +59,7 @@ export const NotchShell: React.FC = () => {
   const [timersSnap, setTimersSnap] = useState<any>(null);
   const [showCustomizeDock, setShowCustomizeDock] = useState(false);
   const [showColorPicker, setShowColorPicker] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
   const [clockText, setClockText] = useState("");
 
   const collapseTimerRef = useRef<number | null>(null);
@@ -148,6 +151,7 @@ export const NotchShell: React.FC = () => {
       if (e.key === "Escape") {
         setShowCustomizeDock(false);
         setShowColorPicker(false);
+        setPinnedOpen(false);
         setExpanded(false);
       }
     };
@@ -179,9 +183,12 @@ export const NotchShell: React.FC = () => {
   };
 
   const handleMouseLeave = () => {
-    if (draggingRef.current.active || showCustomizeDock || showColorPicker) return;
+    if (draggingRef.current.active || showCustomizeDock || showColorPicker || pinnedOpen) return;
     if ((settings?.expandTrigger || "hover") !== "hover") return;
-    const delay = settings?.collapseDelayMs ?? 320;
+    // Keep open if user is actively typing or using a select dropdown inside the island
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === "SELECT" || activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+    const delay = Math.max(250, settings?.collapseDelayMs ?? 450);
     collapseTimerRef.current = window.setTimeout(() => {
       setExpanded(false);
     }, delay);
@@ -500,6 +507,22 @@ export const NotchShell: React.FC = () => {
                       <LocateFixed size={13} />
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{
+                      width: 28,
+                      height: 28,
+                      color: pinnedOpen ? "var(--accent)" : undefined,
+                      background: pinnedOpen ? "var(--accent-soft)" : undefined,
+                      borderColor: pinnedOpen ? "var(--accent-border)" : undefined,
+                    }}
+                    title={pinnedOpen ? "Unpin (auto-collapse on mouse leave)" : "Pin open (stay expanded when cursor leaves)"}
+                    onClick={() => setPinnedOpen((v) => !v)}
+                  >
+                    {pinnedOpen ? <PinOff size={13} /> : <Pin size={13} />}
+                  </button>
 
                   <button
                     type="button"

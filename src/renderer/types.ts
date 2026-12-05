@@ -56,6 +56,7 @@ export interface IslandApi {
   setAudioDevice(deviceId: string): Promise<boolean>;
   systemPower(action: "lock" | "sleep"): Promise<boolean>;
   launchPinnedApp(appId: string): Promise<boolean>;
+  resolveAppIcons(): Promise<Record<string, string>>;
 
   setGlowConfig(patch: Partial<GlowConfig>): Promise<GlowConfig>;
   loadStickersCatalog(): Promise<{ categories?: Record<string, { label: string }>; stickers: StickerEntry[] }>;

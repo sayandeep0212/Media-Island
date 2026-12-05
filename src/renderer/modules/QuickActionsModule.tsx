@@ -1,28 +1,257 @@
-import React from "react";
-import { Calculator, FileText, Folder, Lock, Moon, Sparkles, Terminal } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Calculator, FileText, Folder, Lock, Moon, Settings, Sparkles, Terminal } from "lucide-react";
 
-function appIcon(name: string) {
-  switch (name) {
-    case "calculator":
-      return <Calculator size={16} />;
-    case "terminal":
-      return <Terminal size={16} />;
-    case "folder":
-      return <Folder size={16} />;
-    default:
-      return <FileText size={16} />;
+function renderAppGlyph(app: { id?: string; name?: string; icon?: string; target?: string; bg?: string }, nativeDataUrl?: string) {
+  if (nativeDataUrl) {
+    return (
+      <img
+        src={nativeDataUrl}
+        alt={app.name || ""}
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 9,
+          objectFit: "contain",
+          filter: "drop-shadow(0 2px 6px rgba(0,0,0,0.45))",
+        }}
+      />
+    );
   }
+
+  const key = `${app.id || ""} ${app.name || ""} ${app.icon || ""} ${app.target || ""}`.toLowerCase();
+
+  if (key.includes("spotify")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: "#1DB954",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M5 9.2c4.8-1.4 10.2-1 14.3 1.2" stroke="#08120c" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M6.4 13c3.9-1.1 8.3-.7 11.6 1" stroke="#08120c" strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M7.8 16.5c2.9-.8 6.2-.5 8.8.8" stroke="#08120c" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (key.includes("chrome")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: "rgba(255,255,255,0.08)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg width="24" height="24" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" fill="#EA4335" />
+          <path d="M12 7h9.2A10 10 0 0 1 12 22V12z" fill="#FBBC05" />
+          <path d="M3.5 7.2L8.2 15.2A10 10 0 0 0 12 22l4.4-7.6L12 7z" fill="#34A853" />
+          <circle cx="12" cy="12" r="4.5" fill="#fff" />
+          <circle cx="12" cy="12" r="3.4" fill="#4285F4" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (key.includes("vscode") || key.includes("vs code") || key.includes("code.exe")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: "#007ACC",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M16.5 3.5L21 5.6v12.8l-4.5 2.1L7 12l9.5-8.5z" fill="#ffffff" opacity="0.95" />
+          <path d="M4.2 8.2L7 12l-2.8 3.8L3 14.9V9.1l1.2-.9z" fill="#bae6fd" />
+        </svg>
+      </span>
+    );
+  }
+
+  if (key.includes("whatsapp")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: "#25D366",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M12 3.5a8.4 8.4 0 0 0-7.2 12.7L3.8 20l3.9-1A8.5 8.5 0 1 0 12 3.5z"
+            stroke="#fff"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.3 8.8c.3-.4.6-.4.9 0l.8 1.2c.2.3.1.6-.1.9l-.5.6c.5 1 1.4 1.9 2.4 2.4l.6-.5c.3-.2.6-.3.9-.1l1.2.8c.4.3.4.6 0 .9-.7.7-1.7 1-2.8.6-2-.7-3.9-2.6-4.6-4.6-.4-1.1-.1-2.1.6-2.8z"
+            fill="#fff"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  if (key.includes("telegram")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: "#26A5E4",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M20.5 4.8L3.7 11.4c-.8.3-.8 1.4 0 1.7l4.2 1.4 1.6 4.7c.2.7 1.1.8 1.6.3l2.4-2.3 4.3 3.2c.6.4 1.4.1 1.6-.6l2.4-13.7c.2-.9-.6-1.6-1.3-1.3z"
+            fill="#fff"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  if (key.includes("settings")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: app.bg || "#6366f1",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#fff",
+        }}
+      >
+        <Settings size={17} />
+      </span>
+    );
+  }
+
+  if (key.includes("calc")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: app.bg || "#f59e0b",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#fff",
+        }}
+      >
+        <Calculator size={17} />
+      </span>
+    );
+  }
+
+  if (key.includes("terminal") || key.includes("wt.exe")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: app.bg || "#27272a",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#fff",
+        }}
+      >
+        <Terminal size={17} />
+      </span>
+    );
+  }
+
+  if (key.includes("folder") || key.includes("explorer") || key.includes("files")) {
+    return (
+      <span
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 10,
+          background: app.bg || "#eab308",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#fff",
+        }}
+      >
+        <Folder size={17} />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      style={{
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        background: app.bg || "var(--accent-soft)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "#fff",
+      }}
+    >
+      <FileText size={17} />
+    </span>
+  );
 }
 
 export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) => {
   const pinned = settings?.pinnedApps ?? [];
   const glow = settings?.glow ?? {};
+  const [nativeIcons, setNativeIcons] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    window.island
+      .resolveAppIcons()
+      .then((map) => setNativeIcons(map || {}))
+      .catch(() => {});
+  }, [settings?.pinnedApps]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="card">
-        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Pinned Apps</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="card" style={{ padding: "10px 12px" }}>
+        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: "#f4f6fb" }}>
+          Pinned Apps
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 8 }}>
           {pinned.map((app: any) => (
             <button
               key={app.id}
@@ -32,33 +261,37 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
+                justifyContent: "center",
                 gap: 6,
-                padding: 10,
+                padding: "9px 6px",
+                color: "#f4f6fb",
               }}
               onClick={() => window.island.launchPinnedApp(app.id)}
+              title={`Launch ${app.name}`}
             >
+              {renderAppGlyph(app, nativeIcons[app.id])}
               <span
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: app.bg || "var(--accent-soft)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "#fff",
+                  fontSize: 11,
+                  fontWeight: 500,
+                  color: "#f4f6fb",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  maxWidth: "100%",
                 }}
               >
-                {appIcon(app.icon)}
+                {app.name}
               </span>
-              <span style={{ fontSize: 11.5, fontWeight: 500 }}>{app.name}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className="card">
-        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>System & Ambience Controls</div>
+      <div className="card" style={{ padding: "10px 12px" }}>
+        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: "#f4f6fb" }}>
+          System & Ambience Controls
+        </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"

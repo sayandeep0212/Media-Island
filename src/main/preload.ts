@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld("island", {
   setAudioDevice: (deviceId: string) => ipcRenderer.invoke("system:set-audio-device", deviceId),
   systemPower: (action: "lock" | "sleep") => ipcRenderer.invoke("system:power", action),
   launchPinnedApp: (appId: string) => ipcRenderer.invoke("system:launch-pinned", appId),
+  resolveAppIcons: () => ipcRenderer.invoke("system:resolve-app-icons"),
 
   // Glow
   setGlowConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke("glow:update", patch),

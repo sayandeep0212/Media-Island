@@ -21,6 +21,7 @@ import path from "path";
 import QRCode from "qrcode";
 import type { ModuleId, RemoteCommand } from "../shared/protocol";
 import { FirebaseSyncService } from "./firebase-sync";
+import { resolvePinnedAppIcons } from "./app-icons";
 import { AppLogger } from "./logger";
 import { MediaCoordinator } from "./media/coordinator";
 import { AiUsageService } from "./modules/ai-usage-service";
@@ -648,16 +649,37 @@ async function refreshAudioDevices(): Promise<void> {
   }
 }
 
+let shrinkBoundsTimer: NodeJS.Timeout | null = null;
+
 function registerIpcHandlers(): void {
   ipcMain.on("shell:surface-state", (_ev, payload: { mode: typeof currentMode; width: number; height: number; activeModule?: ModuleId }) => {
+    const prevMode = currentMode;
     currentMode = payload.mode;
     if (payload.activeModule) currentActiveModule = payload.activeModule;
     if (payload.mode === "hidden") {
+      if (shrinkBoundsTimer) {
+        clearTimeout(shrinkBoundsTimer);
+        shrinkBoundsTimer = null;
+      }
       hideNotchWindow();
       return;
     }
     if (!isFullscreenAutoHidden && !isIslandHiddenByUser) {
-      resizeNotchWindow(payload.width, payload.height);
+      if (shrinkBoundsTimer) {
+        clearTimeout(shrinkBoundsTimer);
+        shrinkBoundsTimer = null;
+      }
+      if (prevMode === "expanded" && payload.mode !== "expanded") {
+        // Let Framer Motion finish shrinking visually before clipping Electron window bounds
+        shrinkBoundsTimer = setTimeout(() => {
+          shrinkBoundsTimer = null;
+          if (!isFullscreenAutoHidden && !isIslandHiddenByUser && currentMode !== "expanded") {
+            resizeNotchWindow(payload.width, payload.height);
+          }
+        }, 180);
+      } else {
+        resizeNotchWindow(payload.width, payload.height);
+      }
     }
     mediaCoordinator.setIslandSurfaceState(
       !isIslandHiddenByUser && !isFullscreenAutoHidden,
@@ -874,6 +896,9 @@ function registerIpcHandlers(): void {
     if (!match) return false;
     return sidecar.launchTarget(match.target);
   });
+  ipcMain.handle("system:resolve-app-icons", () =>
+    resolvePinnedAppIcons(settingsStore.get().pinnedApps)
+  );
 
   // Glow
   ipcMain.handle("glow:update", (_ev, patch: Record<string, unknown>) => {

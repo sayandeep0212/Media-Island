@@ -121,9 +121,24 @@ const SettingsApp: React.FC = () => {
                   value={settings.expandTrigger}
                   onChange={(e) => update({ expandTrigger: e.target.value })}
                 >
-                  <option value="hover">Hover to expand</option>
-                  <option value="click">Click to expand</option>
+                  <option value="hover">Hover to expand (shrink when cursor leaves)</option>
+                  <option value="click">Click to expand (stay open)</option>
                 </select>
+              </label>
+
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 13 }}>
+                  Auto-collapse delay ({settings.collapseDelayMs ?? 450} ms)
+                </span>
+                <input
+                  type="range"
+                  min={150}
+                  max={1500}
+                  step={50}
+                  value={settings.collapseDelayMs ?? 450}
+                  onChange={(e) => update({ collapseDelayMs: Number(e.target.value) })}
+                  style={{ width: 170, accentColor: settings.accentColor }}
+                />
               </label>
 
               <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
