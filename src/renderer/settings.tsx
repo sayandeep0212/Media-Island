@@ -133,14 +133,14 @@ const SettingsApp: React.FC = () => {
 
               <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: 13 }}>
-                  Auto-collapse delay ({settings.collapseDelayMs ?? 450} ms)
+                  Auto-collapse delay ({settings.collapseDelayMs ?? 85} ms)
                 </span>
                 <input
                   type="range"
-                  min={150}
-                  max={1500}
-                  step={50}
-                  value={settings.collapseDelayMs ?? 450}
+                  min={30}
+                  max={1000}
+                  step={15}
+                  value={settings.collapseDelayMs ?? 85}
                   onChange={(e) => update({ collapseDelayMs: Number(e.target.value) })}
                   style={{ width: 170, accentColor: settings.accentColor }}
                 />

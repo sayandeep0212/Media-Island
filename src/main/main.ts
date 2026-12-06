@@ -252,6 +252,10 @@ function resizeNotchWindow(width: number, height: number): void {
     targetY = anchored.y;
   }
 
+  const cur = win.getBounds();
+  if (cur.x === targetX && cur.y === targetY && cur.width === w && cur.height === h) {
+    return;
+  }
   win.setBounds({ x: targetX, y: targetY, width: w, height: h }, false);
 }
 
@@ -857,6 +861,48 @@ async function refreshAudioDevices(): Promise<void> {
 }
 
 let shrinkBoundsTimer: NodeJS.Timeout | null = null;
+let hoverExitWatcher: NodeJS.Timeout | null = null;
+let hoverOutsideTicks = 0;
+
+function stopHoverExitWatcher(): void {
+  if (hoverExitWatcher) {
+    clearInterval(hoverExitWatcher);
+    hoverExitWatcher = null;
+  }
+  hoverOutsideTicks = 0;
+}
+
+function startHoverExitWatcher(): void {
+  if (hoverExitWatcher) return;
+  hoverOutsideTicks = 0;
+  hoverExitWatcher = setInterval(() => {
+    if (!win || win.isDestroyed() || currentMode !== "expanded") {
+      stopHoverExitWatcher();
+      return;
+    }
+    if ((settingsStore?.get().expandTrigger || "hover") !== "hover") {
+      stopHoverExitWatcher();
+      return;
+    }
+    const pt = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const inside =
+      pt.x >= b.x - 4 &&
+      pt.x <= b.x + b.width + 4 &&
+      pt.y >= b.y - 4 &&
+      pt.y <= b.y + b.height + 4;
+    if (inside) {
+      hoverOutsideTicks = 0;
+    } else {
+      hoverOutsideTicks += 1;
+      const neededTicks = Math.max(1, Math.round((settingsStore?.get().collapseDelayMs ?? 85) / 60));
+      if (hoverOutsideTicks >= neededTicks) {
+        stopHoverExitWatcher();
+        win.webContents.send("shell:force-collapse");
+      }
+    }
+  }, 60);
+}
 
 function registerIpcHandlers(): void {
   ipcMain.on("shell:surface-state", (_ev, payload: { mode: typeof currentMode; width: number; height: number; activeModule?: ModuleId }) => {
@@ -864,6 +910,7 @@ function registerIpcHandlers(): void {
     currentMode = payload.mode;
     if (payload.activeModule) currentActiveModule = payload.activeModule;
     if (payload.mode === "hidden") {
+      stopHoverExitWatcher();
       if (shrinkBoundsTimer) {
         clearTimeout(shrinkBoundsTimer);
         shrinkBoundsTimer = null;
@@ -877,15 +924,21 @@ function registerIpcHandlers(): void {
         shrinkBoundsTimer = null;
       }
       if (prevMode === "expanded" && payload.mode !== "expanded") {
-        // Let Framer Motion finish shrinking visually before clipping Electron window bounds
+        stopHoverExitWatcher();
+        // Fast spring settle before snapping window bounds shut
         shrinkBoundsTimer = setTimeout(() => {
           shrinkBoundsTimer = null;
           if (!isFullscreenAutoHidden && !isIslandHiddenByUser && currentMode !== "expanded") {
             resizeNotchWindow(payload.width, payload.height);
           }
-        }, 180);
+        }, 125);
       } else {
         resizeNotchWindow(payload.width, payload.height);
+      }
+      if (payload.mode === "expanded") {
+        startHoverExitWatcher();
+      } else {
+        stopHoverExitWatcher();
       }
     }
     mediaCoordinator.setIslandSurfaceState(
@@ -1215,6 +1268,16 @@ app.whenReady().then(async () => {
   logger.info("app", `Starting Media Island v${app.getVersion()}`);
 
   settingsStore = new SettingsStore(userData, envFirebase);
+  const envPatch: Partial<AppSettings> = {};
+  if (!settingsStore.get().groqApiKey && process.env.GROQ_API_KEY) {
+    envPatch.groqApiKey = process.env.GROQ_API_KEY.trim();
+  }
+  if (!settingsStore.get().geminiApiKey && process.env.GEMINI_API_KEY) {
+    envPatch.geminiApiKey = process.env.GEMINI_API_KEY.trim();
+  }
+  if (Object.keys(envPatch).length > 0) {
+    settingsStore.update(envPatch);
+  }
   security = new SecurityManager(settingsStore);
   sidecar = new SidecarSupervisor(paths.sidecarPath, logger);
   mediaCoordinator = new MediaCoordinator(sidecar, settingsStore);

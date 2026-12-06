@@ -59,6 +59,11 @@ body,
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition: transform 110ms ease, background-color 110ms ease, border-color 110ms ease;
+}
+
+.m-pill:active {
+  transform: scale(0.96);
 }
 
 .m-pill.active {
@@ -117,6 +122,11 @@ select.m-input option {
   font-weight: 500;
   padding: 4px;
   cursor: pointer;
+  transition: transform 110ms ease, color 110ms ease;
+}
+
+.m-nav-btn:active {
+  transform: scale(0.95);
 }
 
 .m-nav-btn.active {

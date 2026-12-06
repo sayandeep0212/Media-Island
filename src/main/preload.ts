@@ -133,6 +133,7 @@ contextBridge.exposeInMainWorld("island", {
       "drop:changed",
       "shell:switch-module",
       "shell:toggle-expand",
+      "shell:force-collapse",
       "shell:fullscreen-state",
       "remote:status",
       "assistant:changed",

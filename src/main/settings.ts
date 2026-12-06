@@ -63,7 +63,7 @@ export const SettingsSchema = z.object({
   showVinyl: z.boolean().default(true),
   idleStyle: IdleStyleSchema.default("eyes"),
   expandTrigger: z.enum(["hover", "click"]).default("hover"),
-  collapseDelayMs: z.number().min(100).max(2000).default(320),
+  collapseDelayMs: z.number().min(30).max(2000).default(85),
   hideOnFullscreen: z.boolean().default(true),
   launchAtStartup: z.boolean().default(false),
   reducedMotion: z.boolean().default(false),

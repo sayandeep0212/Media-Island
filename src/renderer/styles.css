@@ -100,6 +100,8 @@ select option {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   will-change: transform, width, height, border-radius;
 }
 

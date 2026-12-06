@@ -89,6 +89,12 @@ export const NotchShell: React.FC = () => {
       window.island.on("shell:toggle-expand", () => {
         setExpanded((prev) => !prev);
       }),
+      window.island.on("shell:force-collapse", () => {
+        if (draggingRef.current.active || showCustomizeDock || showColorPicker || pinnedOpen) return;
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === "SELECT" || activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+        setExpanded(false);
+      }),
     ];
 
     return () => unsubs.forEach((fn) => fn());
@@ -189,7 +195,7 @@ export const NotchShell: React.FC = () => {
     // Keep open if user is actively typing or using a select dropdown inside the island
     const activeTag = document.activeElement?.tagName;
     if (activeTag === "SELECT" || activeTag === "INPUT" || activeTag === "TEXTAREA") return;
-    const delay = Math.max(250, settings?.collapseDelayMs ?? 450);
+    const delay = Math.max(30, settings?.collapseDelayMs ?? 85);
     collapseTimerRef.current = window.setTimeout(() => {
       setExpanded(false);
     }, delay);
@@ -294,21 +300,23 @@ export const NotchShell: React.FC = () => {
   const idleStyle = settings?.idleStyle || "eyes";
   const stickerId = settings?.currentSticker || "cat_vibe";
 
+  const targetW = expanded ? EXPANDED_WIDTH : hasCompactActivity ? COMPACT_WIDTH : COLLAPSED_WIDTH;
+  const targetH = expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
+
   return (
     <MotionConfig reducedMotion={settings?.reducedMotion ? "always" : "user"}>
-      <div
-        className="notch-root"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-      >
+      <div className="notch-root">
         <motion.div
-          layout
-          transition={{ type: "spring", stiffness: 390, damping: 32, mass: 0.85 }}
-          className={`notch-shell ${expanded ? "expanded-panel" : "collapsed-pill"}`}
-          style={{
-            width: expanded ? EXPANDED_WIDTH : hasCompactActivity ? COMPACT_WIDTH : COLLAPSED_WIDTH,
-            height: expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT,
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          initial={false}
+          animate={{
+            width: targetW,
+            height: targetH,
+            borderRadius: expanded ? 26 : 999,
           }}
+          transition={{ type: "spring", stiffness: 580, damping: 36, mass: 0.52 }}
+          className={`notch-shell ${expanded ? "expanded-panel" : "collapsed-pill"}`}
           onClick={() => {
             if (!expanded) setExpanded(true);
           }}
