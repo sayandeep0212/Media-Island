@@ -3,10 +3,25 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(target_os = "windows")]
 mod gsmtc;
+#[cfg(target_os = "windows")]
 mod wasapi_fft;
+#[cfg(target_os = "windows")]
 mod audio_sys;
+#[cfg(target_os = "windows")]
 mod clipboard;
+
+#[cfg(target_os = "linux")]
+mod linux_core;
+#[cfg(target_os = "linux")]
+use linux_core as gsmtc;
+#[cfg(target_os = "linux")]
+use linux_core as wasapi_fft;
+#[cfg(target_os = "linux")]
+use linux_core as audio_sys;
+#[cfg(target_os = "linux")]
+use linux_core as clipboard;
 
 #[derive(Clone)]
 pub struct Emitter {

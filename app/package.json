@@ -13,7 +13,8 @@
   "scripts": {
     "start": "node scripts/launch-electron.js",
     "build:win": "electron-builder --win nsis --publish never",
-    "build:mac": "electron-builder --mac --publish never"
+    "build:mac": "electron-builder --mac --publish never",
+    "build:linux": "electron-builder --linux deb rpm --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.9",
@@ -65,6 +66,15 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "linux": {
+      "target": [
+        "deb",
+        "rpm"
+      ],
+      "icon": "icon.png",
+      "category": "Utility",
+      "maintainer": "sayandeep0212"
     }
   }
 }

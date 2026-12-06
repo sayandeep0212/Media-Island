@@ -63,12 +63,13 @@ function resolveAppBasePaths() {
   const mobileDir = path.join(appRoot, "mobile");
   const stickersCatalogPath = path.join(appRoot, "stickers-catalog.json");
 
+  const sidecarBin = process.platform === "win32" ? "media-island-core.exe" : "media-island-core";
   const sidecarCandidates = [
     process.resourcesPath
-      ? path.join(process.resourcesPath, "app.asar.unpacked", "bin", "media-island-core.exe")
+      ? path.join(process.resourcesPath, "app.asar.unpacked", "bin", sidecarBin)
       : "",
-    process.resourcesPath ? path.join(process.resourcesPath, "bin", "media-island-core.exe") : "",
-    path.join(appRoot, "bin", "media-island-core.exe").replace("app.asar", "app.asar.unpacked"),
+    process.resourcesPath ? path.join(process.resourcesPath, "bin", sidecarBin) : "",
+    path.join(appRoot, "bin", sidecarBin).replace("app.asar", "app.asar.unpacked"),
   ].filter(Boolean);
   const sidecarPath =
     sidecarCandidates.find((p) => !p.includes("app.asar" + path.sep) && fs.existsSync(p)) ||
