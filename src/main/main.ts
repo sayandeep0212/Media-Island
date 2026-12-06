@@ -1225,9 +1225,29 @@ function registerIpcHandlers(): void {
   // Lazy Stickers Catalog
   ipcMain.handle("stickers:catalog", () => {
     if (cachedStickersCatalog) return cachedStickersCatalog;
-    if (fs.existsSync(paths.stickersCatalogPath)) {
-      cachedStickersCatalog = JSON.parse(fs.readFileSync(paths.stickersCatalogPath, "utf8"));
-      return cachedStickersCatalog;
+    const candidates = [
+      paths.stickersCatalogPath,
+      path.join(paths.appRoot, "mobile", "stickers-catalog.json"),
+      path.join(paths.appRoot, "..", "scripts", "stickers-catalog.json"),
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        try {
+          const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+          const stickers = Array.isArray(raw)
+            ? raw
+            : Array.isArray(raw?.stickers)
+            ? raw.stickers
+            : [];
+          const categories = !Array.isArray(raw) && raw?.categories ? raw.categories : {};
+          if (stickers.length > 0) {
+            cachedStickersCatalog = { categories, stickers };
+            return cachedStickersCatalog;
+          }
+        } catch {
+          // try next candidate
+        }
+      }
     }
     return { categories: {}, stickers: [] };
   });

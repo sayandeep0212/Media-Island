@@ -170,8 +170,8 @@ export const MobileApp: React.FC = () => {
 
     // Lazy fetch stickers catalog matching Desktop app
     fetch("./stickers-catalog.json")
-      .then((r) => (r.ok ? r.json() : { stickers: [] }))
-      .then((json) => setStickers(json.stickers || []))
+      .then((r) => (r.ok ? r.json() : []))
+      .then((json) => setStickers(Array.isArray(json) ? json : json?.stickers || []))
       .catch(() => {});
 
     return () => transport.disconnect();

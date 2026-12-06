@@ -7,7 +7,7 @@ export function getStickersList(): Promise<StickerEntry[]> {
   if (!catalogPromise) {
     catalogPromise = window.island
       .loadStickersCatalog()
-      .then((res) => res?.stickers ?? [])
+      .then((res) => (Array.isArray(res) ? res : res?.stickers ?? []))
       .catch(() => []);
   }
   return catalogPromise;
