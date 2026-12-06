@@ -32,6 +32,7 @@ describe("RemoteCommandSchema", () => {
     expect(RemoteCommandSchema.safeParse({ cmd: "switchModule", value: "ai-usage" }).success).toBe(true);
     expect(RemoteCommandSchema.safeParse({ cmd: "setGlow", value: { mode: "aurora", brightness: 15 } }).success).toBe(true);
     expect(RemoteCommandSchema.safeParse({ cmd: "setGlowBrightness", value: 145 }).success).toBe(true);
+    expect(RemoteCommandSchema.safeParse({ cmd: "setIdleStyle", value: "sticker" }).success).toBe(true);
   });
 
   it("rejects out-of-range or malformed payloads", () => {

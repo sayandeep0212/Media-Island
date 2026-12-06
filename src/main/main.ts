@@ -297,6 +297,7 @@ function buildFullSyncState() {
     audioDevices: latestAudioDevices,
     accentColor: settings.accentColor,
     currentSticker: settings.currentSticker,
+    idleStyle: settings.idleStyle,
     glow: settings.glow,
     activeModule: currentActiveModule,
     pinnedApps: settings.pinnedApps.map((p) => ({ id: p.id, name: p.name, icon: p.icon, bg: p.bg })),
@@ -547,6 +548,11 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
       broadcastRenderer("settings:changed", updated);
       break;
     }
+    case "setIdleStyle": {
+      const updated = settingsStore.update({ idleStyle: cmd.value });
+      broadcastRenderer("settings:changed", updated);
+      break;
+    }
     case "setGlow": {
       const curr = settingsStore.get().glow;
       const updated = settingsStore.update({ glow: { ...curr, ...cmd.value } });
@@ -721,6 +727,7 @@ function ensureGlowWindow(): void {
 function syncGlowWindow(): void {
   const g = settingsStore.get().glow;
   const active = g.enabled || g.sleepBlackout;
+  mediaCoordinator?.recomputeAndEmit();
   if (!active) {
     if (glowWin && !glowWin.isDestroyed()) glowWin.hide();
     return;
@@ -1408,6 +1415,10 @@ app.whenReady().then(async () => {
   });
   mediaCoordinator.on("fft", (bands) => {
     if (win && !win.isDestroyed()) win.webContents.send("media:fft", bands);
+    const g = settingsStore.get().glow;
+    if (glowWin && !glowWin.isDestroyed() && g.enabled && !g.sleepBlackout) {
+      glowWin.webContents.send("media:fft", bands);
+    }
     lanServer.broadcastFft(bands);
   });
   mediaCoordinator.on("extension_command", (cmd) => {

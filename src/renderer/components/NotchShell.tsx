@@ -17,7 +17,7 @@ import { MODULE_MANIFESTS } from "@shared/modules";
 import type { ModuleId } from "@shared/protocol";
 import type { MediaSnapshot, SystemStatus } from "../types";
 import { ModuleIcon } from "./ModuleIcon";
-import { StickerBadge } from "./StickerBadge";
+import { getStickersList, StickerBadge } from "./StickerBadge";
 
 const loadHome = () => import("../modules/HomeModule");
 const loadMedia = () => import("../modules/MediaModule");
@@ -106,6 +106,31 @@ export const NotchShell: React.FC = () => {
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const [clockText, setClockText] = useState("");
+  const [allStickers, setAllStickers] = useState<Array<{ id: string; name: string; svg: string }>>([]);
+  const [randomSticker, setRandomSticker] = useState<{ id: string; angle: number; dx: number; dy: number }>({
+    id: "face",
+    angle: -2.5,
+    dx: 0,
+    dy: 0,
+  });
+
+  const pickRandomPlacement = (list: Array<{ id: string }>, excludeId?: string) => {
+    if (!list.length) return;
+    let pick = list[0];
+    if (list.length > 1) {
+      let tries = 0;
+      do {
+        pick = list[Math.floor(Math.random() * list.length)];
+        tries += 1;
+      } while (pick.id === excludeId && tries < 6);
+    }
+    setRandomSticker({
+      id: pick.id,
+      angle: Number((Math.random() * 10 - 5).toFixed(1)),
+      dx: Number((Math.random() * 2 - 1).toFixed(1)),
+      dy: Number((Math.random() * 2 - 1).toFixed(1)),
+    });
+  };
 
   const collapseTimerRef = useRef<number | null>(null);
   const draggingRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
@@ -115,6 +140,12 @@ export const NotchShell: React.FC = () => {
   });
 
   useEffect(() => {
+    getStickersList().then((list) => {
+      setAllStickers(list);
+      if (list.length > 0) {
+        pickRandomPlacement(list);
+      }
+    });
     window.island.getSettings().then(setSettings);
     window.island.getMediaSnapshot().then(setMediaSnap);
     window.island.getSystemStatus().then(setSystemStatus);
@@ -367,8 +398,33 @@ export const NotchShell: React.FC = () => {
     }
   };
 
+  // Auto-rotate sticker every 30s when set to Random ("random" / "auto")
+  useEffect(() => {
+    if (!allStickers.length) return;
+    const mode = settings?.currentSticker || "random";
+    if (mode !== "random" && mode !== "auto") return;
+    const t = window.setInterval(() => {
+      pickRandomPlacement(allStickers, randomSticker.id);
+    }, 30_000);
+    return () => window.clearInterval(t);
+  }, [allStickers.length, settings?.currentSticker, randomSticker.id]);
+
+  // Change random sticker when active playing track changes
+  const prevTrackRef = useRef<string>("");
+  useEffect(() => {
+    const title = mediaSnap.active?.title || "";
+    if (!title || title === prevTrackRef.current) return;
+    prevTrackRef.current = title;
+    const mode = settings?.currentSticker || "random";
+    if ((mode === "random" || mode === "auto") && allStickers.length > 0) {
+      pickRandomPlacement(allStickers, randomSticker.id);
+    }
+  }, [mediaSnap.active?.title, settings?.currentSticker, allStickers.length]);
+
   const idleStyle = settings?.idleStyle || "eyes";
-  const stickerId = settings?.currentSticker || "cat_vibe";
+  const rawSticker = settings?.currentSticker || "random";
+  const isRandomStickerMode = rawSticker === "random" || rawSticker === "auto";
+  const stickerId = isRandomStickerMode ? randomSticker.id : rawSticker;
 
   const targetW = expanded ? EXPANDED_WIDTH : hasCompactActivity ? COMPACT_WIDTH : COLLAPSED_WIDTH;
   const targetH = expanded ? EXPANDED_HEIGHT : COLLAPSED_HEIGHT;
@@ -469,12 +525,48 @@ export const NotchShell: React.FC = () => {
                 </div>
               ) : (
                 <div style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                    <StickerBadge stickerId={stickerId} size={20} />
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    {idleStyle === "sticker" ? (
+                      <span
+                        title="Click to switch sticker randomly"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          pickRandomPlacement(allStickers, randomSticker.id);
+                          if (!isRandomStickerMode && allStickers.length > 0) {
+                            const next = allStickers[Math.floor(Math.random() * allStickers.length)];
+                            if (next) window.island.updateSettings({ currentSticker: next.id });
+                          }
+                        }}
+                        style={{
+                          display: "inline-flex",
+                          transform: `rotate(${randomSticker.angle}deg) translate(${randomSticker.dx}px, ${randomSticker.dy}px)`,
+                          transition: "transform 220ms cubic-bezier(0.3, 1.4, 0.5, 1)",
+                          filter: "drop-shadow(0 2px 6px rgba(0,0,0,0.6))",
+                        }}
+                      >
+                        <StickerBadge stickerId={stickerId} size={26} />
+                      </span>
+                    ) : (
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: 99,
+                          background: "var(--accent)",
+                          boxShadow: "0 0 8px var(--accent)",
+                        }}
+                      />
+                    )}
                     <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: "-0.01em" }}>
                       Media Island
                     </span>
                   </div>
+
+                  {idleStyle === "sticker" && (
+                    <span style={{ fontSize: 10, color: "var(--muted)", fontWeight: 500 }}>
+                      {isRandomStickerMode ? "Auto" : clockText}
+                    </span>
+                  )}
 
                   {idleStyle === "eyes" && (
                     <div style={{ display: "flex", alignItems: "center", gap: 5 }}>

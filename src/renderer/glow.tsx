@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { GlowConfig } from "./types";
 import "./styles.css";
@@ -45,6 +45,24 @@ const GlowOverlay: React.FC = () => {
   const [locked, setLocked] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
+  const auraRef = useRef<HTMLDivElement | null>(null);
+  const bloomRef = useRef<HTMLDivElement | null>(null);
+  const beatRef = useRef({
+    latestBands: new Array(48).fill(0),
+    smoothedBass: 0,
+    runningAvgBass: 0,
+    smoothedMid: 0,
+    lastAudioAt: 0,
+  });
+  const stateRef = useRef({
+    enabled: false,
+    sleepBlackout: false,
+    brightness: 100,
+    isPlaying: false,
+    primaryHex: "#00f0ff",
+    secondaryHex: "#b537f2",
+  });
+
   useEffect(() => {
     window.island.getSettings().then((s) => {
       if (s?.glow) setGlow(s.glow);
@@ -63,22 +81,22 @@ const GlowOverlay: React.FC = () => {
     const off4 = window.island.on("media:snapshot", (snap: any) => {
       setIsPlaying(Boolean(snap?.active?.playing));
     });
+    const off5 = window.island.on("media:fft", (bands: number[]) => {
+      if (Array.isArray(bands) && bands.length > 0) {
+        beatRef.current.latestBands = bands;
+        beatRef.current.lastAudioAt = performance.now();
+      }
+    });
     return () => {
       off1();
       off2();
       off3();
       off4();
+      off5();
     };
   }, []);
 
-  if (locked) return null;
-
-  const b = Math.max(0.1, Math.min(1.5, (glow.brightness ?? 100) / 100));
   const mode = glow.mode || "aurora";
-  const depthPx = Math.round(52 + b * 24);
-  const haloPx = Math.round(22 + b * 10);
-  const overallOpacity = Math.max(0.1, Math.min(1, (isPlaying ? 0.96 : 0.72) * Math.min(1.15, b)));
-
   const baseColor =
     mode === "accent"
       ? accent
@@ -88,34 +106,102 @@ const GlowOverlay: React.FC = () => {
 
   const edgeColors =
     mode === "aurora"
-      ? { top: "#00f0ff", right: "#00d2ff", left: "#b537f2", bottom: "#ff8c00" }
-      : { top: baseColor, right: baseColor, left: baseColor, bottom: baseColor };
+      ? {
+          top: "#00f0ff",
+          right: "#3b82f6",
+          left: "#b537f2",
+          bottom: "#ff6b35",
+        }
+      : {
+          top: baseColor,
+          right: shadeHex(baseColor, 0.25),
+          left: baseColor,
+          bottom: shadeHex(baseColor, -0.15),
+        };
 
-  const ringGradient =
-    mode === "aurora"
-      ? "conic-gradient(from 0deg, #b537f2, #00f0ff, #0070f3, #ff8a3d, #ff2a6d, #b537f2)"
-      : `conic-gradient(from 0deg, ${baseColor}, ${shadeHex(baseColor, 0.65)}, ${baseColor}, ${shadeHex(baseColor, -0.35)}, ${baseColor})`;
+  stateRef.current = {
+    enabled: Boolean(glow.enabled),
+    sleepBlackout: Boolean(glow.sleepBlackout),
+    brightness: glow.brightness ?? 100,
+    isPlaying,
+    primaryHex: edgeColors.top,
+    secondaryHex: edgeColors.left,
+  };
 
-  const makeEdgeGrad = (dir: string, color: string) =>
-    `linear-gradient(${dir}, ${hexToRgba(color, 0.95 * b)} 0%, ${hexToRgba(color, 0.45 * b)} 30%, ${hexToRgba(
+  // Real-time 60fps sound-beat envelope driving soft neon aura (no hard box outline)
+  useEffect(() => {
+    let rafId = 0;
+    const tick = (now: number) => {
+      rafId = window.requestAnimationFrame(tick);
+      const aura = auraRef.current;
+      const bloom = bloomRef.current;
+      if (!aura || !bloom) return;
+
+      const st = stateRef.current;
+      if (!st.enabled || st.sleepBlackout) return;
+
+      const b = Math.max(0.1, Math.min(1.5, st.brightness / 100));
+      const br = beatRef.current;
+      const hasRecentFft = st.isPlaying && now - br.lastAudioAt < 400;
+
+      let bassSum = 0;
+      let midSum = 0;
+      if (hasRecentFft) {
+        const bands = br.latestBands;
+        for (let i = 0; i < 8; i++) bassSum += bands[i] || 0;
+        for (let i = 8; i < 24; i++) midSum += bands[i] || 0;
+      }
+      const rawBass = hasRecentFft ? Math.min(1, (bassSum / 8) * 1.65) : 0;
+      const rawMid = hasRecentFft ? Math.min(1, (midSum / 16) * 1.45) : 0;
+
+      // Fast attack on kick drum, silky exponential release
+      const bassRate = rawBass > br.smoothedBass ? 0.52 : 0.14;
+      const midRate = rawMid > br.smoothedMid ? 0.42 : 0.16;
+      br.smoothedBass += (rawBass - br.smoothedBass) * bassRate;
+      br.smoothedMid += (rawMid - br.smoothedMid) * midRate;
+      br.runningAvgBass += (rawBass - br.runningAvgBass) * 0.04;
+
+      const beatPunch = Math.max(0, br.smoothedBass - br.runningAvgBass * 0.72);
+      const idleWave = 0.5 + 0.5 * Math.sin(now * 0.0018);
+
+      // Energy 0..1 driven by live beats when audio plays, gentle soft breath when idle
+      const energy = st.isPlaying
+        ? Math.min(1, br.smoothedBass * 0.65 + br.smoothedMid * 0.25 + beatPunch * 0.85 + 0.14)
+        : 0.18 + idleWave * 0.14;
+
+      const targetOpacity = Math.max(0.08, Math.min(1, (0.34 + energy * 0.66) * Math.min(1.15, b)));
+      const glowScale = 0.96 + energy * (0.06 * Math.min(1.25, b));
+      const sat = (1.15 + energy * 0.55).toFixed(2);
+      const bright = (0.88 + energy * 0.42).toFixed(2);
+
+      aura.style.opacity = targetOpacity.toFixed(3);
+      aura.style.filter = `saturate(${sat}) brightness(${bright})`;
+      bloom.style.transform = `scale(${glowScale.toFixed(4)}) translateZ(0)`;
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
+  if (locked) return null;
+
+  const b = Math.max(0.1, Math.min(1.5, (glow.brightness ?? 100) / 100));
+  const softDepth = Math.round(92 + b * 44);
+  const spreadPx = Math.round(68 + b * 36);
+
+  const softFade = (dir: string, color: string) =>
+    `linear-gradient(${dir}, ${hexToRgba(color, 0.78 * b)} 0%, ${hexToRgba(
       color,
-      0.11 * b
-    )} 65%, transparent 100%)`;
+      0.34 * b
+    )} 34%, ${hexToRgba(color, 0.09 * b)} 70%, transparent 100%)`;
 
   return (
-    <div style={{ width: "100vw", height: "100vh", position: "relative", pointerEvents: "none" }}>
+    <div style={{ width: "100vw", height: "100vh", position: "relative", pointerEvents: "none", overflow: "hidden" }}>
       <style>{`
-        @keyframes miSpinGlow {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-        @keyframes miPulseIdle {
-          0%, 100% { filter: brightness(0.92); }
-          50% { filter: brightness(1.08); }
-        }
-        @keyframes miPulseBeat {
-          0%, 100% { filter: brightness(0.95) saturate(1.05); }
-          50% { filter: brightness(1.22) saturate(1.25); }
+        @keyframes miAuroraDrift {
+          0% { transform: rotate(0deg) scale(1.06); }
+          50% { transform: rotate(180deg) scale(1.14); }
+          100% { transform: rotate(360deg) scale(1.06); }
         }
       `}</style>
 
@@ -133,119 +219,106 @@ const GlowOverlay: React.FC = () => {
 
       {glow.enabled && !glow.sleepBlackout && (
         <div
+          ref={auraRef}
           style={{
             position: "fixed",
             inset: 0,
             pointerEvents: "none",
-            opacity: overallOpacity,
-            transition: "opacity 240ms ease",
-            animation: isPlaying
-              ? "miPulseBeat 2.2s ease-in-out infinite"
-              : "miPulseIdle 4.5s ease-in-out infinite",
-            transform: "translateZ(0)",
+            opacity: Math.min(1, 0.55 * b),
+            transition: "opacity 120ms linear",
+            willChange: "opacity, filter",
           }}
         >
-          {/* Layer 1: Deep multi-side inward perimeter bloom (matches v1 luminosity) */}
+          {/* Soft inward perimeter shadow — NO hard edge line */}
           <div
             style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              right: 0,
-              height: depthPx,
-              background: makeEdgeGrad("to bottom", edgeColors.top),
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: depthPx,
-              background: makeEdgeGrad("to top", edgeColors.bottom),
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: 0,
-              width: depthPx,
-              background: makeEdgeGrad("to right", edgeColors.left),
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              right: 0,
-              width: depthPx,
-              background: makeEdgeGrad("to left", edgeColors.right),
+              position: "fixed",
+              inset: -8,
+              pointerEvents: "none",
+              boxShadow: `inset 0 0 ${spreadPx}px ${hexToRgba(
+                edgeColors.top,
+                0.7 * b
+              )}, inset 0 0 ${Math.round(spreadPx * 1.9)}px ${hexToRgba(
+                edgeColors.left,
+                0.45 * b
+              )}`,
             }}
           />
 
-          {/* Layer 2: Blurred traveling conic neon halo */}
+          {/* Heavily blurred diffused aurora / perimeter edge blooms that scale softly on each beat */}
           <div
+            ref={bloomRef}
             style={{
-              position: "absolute",
-              inset: 0,
-              padding: haloPx,
-              overflow: "hidden",
-              borderRadius: 18,
-              WebkitMask:
-                "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)",
-              WebkitMaskComposite: "xor",
-              maskComposite: "exclude",
-              filter: `blur(${Math.round(14 + b * 6)}px) saturate(${(1.25 + b * 0.25).toFixed(2)})`,
-              opacity: Math.min(1, 0.92 * b),
+              position: "fixed",
+              inset: -24,
+              pointerEvents: "none",
+              filter: `blur(${Math.round(32 + b * 12)}px)`,
+              transformOrigin: "center center",
+              willChange: "transform",
             }}
           >
+            {/* Top diffused neon cloud */}
             <div
               style={{
                 position: "absolute",
-                left: "50%",
-                top: "50%",
-                width: "160vmax",
-                height: "160vmax",
-                marginLeft: "-80vmax",
-                marginTop: "-80vmax",
-                background: ringGradient,
-                animation: "miSpinGlow 10s linear infinite",
+                top: 0,
+                left: 0,
+                right: 0,
+                height: softDepth,
+                background: softFade("to bottom", edgeColors.top),
               }}
             />
-          </div>
+            {/* Bottom diffused neon cloud */}
+            <div
+              style={{
+                position: "absolute",
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: softDepth,
+                background: softFade("to top", edgeColors.bottom),
+              }}
+            />
+            {/* Left diffused neon cloud */}
+            <div
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: softDepth,
+                background: softFade("to right", edgeColors.left),
+              }}
+            />
+            {/* Right diffused neon cloud */}
+            <div
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                right: 0,
+                width: softDepth,
+                background: softFade("to left", edgeColors.right),
+              }}
+            />
 
-          {/* Layer 3: Razor-sharp glowing neon rim */}
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              padding: 3,
-              overflow: "hidden",
-              borderRadius: 18,
-              WebkitMask:
-                "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)",
-              WebkitMaskComposite: "xor",
-              maskComposite: "exclude",
-              opacity: Math.min(1, 0.95 * b),
-            }}
-          >
-            <div
-              style={{
-                position: "absolute",
-                left: "50%",
-                top: "50%",
-                width: "160vmax",
-                height: "160vmax",
-                marginLeft: "-80vmax",
-                marginTop: "-80vmax",
-                background: ringGradient,
-                animation: "miSpinGlow 10s linear infinite",
-              }}
-            />
+            {/* Corner radial light clouds so corners blend organically without a box silhouette */}
+            {mode === "aurora" && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  opacity: 0.42 * b,
+                  background: `
+                    radial-gradient(circle at 8% 8%, ${hexToRgba("#b537f2", 0.75)} 0%, transparent 38%),
+                    radial-gradient(circle at 92% 10%, ${hexToRgba("#00f0ff", 0.75)} 0%, transparent 40%),
+                    radial-gradient(circle at 10% 92%, ${hexToRgba("#ff2a6d", 0.7)} 0%, transparent 38%),
+                    radial-gradient(circle at 92% 90%, ${hexToRgba("#ff8a3d", 0.75)} 0%, transparent 40%)
+                  `,
+                  animation: "miAuroraDrift 18s ease-in-out infinite",
+                }}
+              />
+            )}
           </div>
         </div>
       )}

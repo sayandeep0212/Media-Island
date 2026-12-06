@@ -12,7 +12,7 @@ import {
   type PinnedApp,
 } from "../shared/protocol";
 
-export const IdleStyleSchema = z.enum(["eyes", "wave", "clock", "none"]);
+export const IdleStyleSchema = z.enum(["sticker", "eyes", "wave", "clock", "none"]);
 export type IdleStyle = z.infer<typeof IdleStyleSchema>;
 
 export const PairedDeviceSchema = z.object({

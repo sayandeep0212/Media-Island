@@ -29,6 +29,7 @@ export interface SyncStatePayload {
   audioDevices: AudioDevice[];
   accentColor: string;
   currentSticker: string;
+  idleStyle?: string;
   glow: GlowConfig;
   activeModule: ModuleId;
   pinnedApps: Array<Pick<PinnedApp, "id" | "name" | "icon" | "bg">>;

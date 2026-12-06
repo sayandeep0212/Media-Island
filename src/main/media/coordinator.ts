@@ -190,7 +190,10 @@ export class MediaCoordinator extends EventEmitter {
   }
 
   private computeFftShouldRun(active: MediaSession | null): boolean {
-    return Boolean(this.islandVisible && this.islandExpanded && active?.playing);
+    if (!active?.playing) return false;
+    const g = this.settingsStore.get().glow;
+    const glowActive = Boolean(g.enabled && !g.sleepBlackout);
+    return Boolean((this.islandVisible && this.islandExpanded) || glowActive);
   }
 
   private syncFftState(): void {

@@ -153,6 +153,7 @@ const SettingsApp: React.FC = () => {
                   value={settings.idleStyle}
                   onChange={(e) => update({ idleStyle: e.target.value })}
                 >
+                  <option value="sticker">Notch Stickers (StickItUpX — Random / Manual)</option>
                   <option value="eyes">Animated Eyes</option>
                   <option value="wave">Ambient Wave</option>
                   <option value="clock">Clock</option>
@@ -311,21 +312,39 @@ const SettingsApp: React.FC = () => {
               </label>
             </div>
 
-            <div className="card">
-              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-                Notch Sticker ({stickers.length} available)
+            <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                  StickItUpX Notch Stickers ({stickers.length} total)
+                </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className={`pill-btn ${settings.idleStyle === "sticker" ? "active" : ""}`}
+                    onClick={() => update({ idleStyle: settings.idleStyle === "sticker" ? "eyes" : "sticker" })}
+                  >
+                    {settings.idleStyle === "sticker" ? "Idle Mode: Stickers (ON)" : "Use Stickers on Idle Notch"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`pill-btn ${settings.currentSticker === "random" || settings.currentSticker === "auto" ? "active" : ""}`}
+                    onClick={() => update({ idleStyle: "sticker", currentSticker: "random" })}
+                  >
+                    Random (Auto 30s)
+                  </button>
+                </div>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 190, overflowY: "auto" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 220, overflowY: "auto" }}>
                 {stickers.map((s) => (
                   <button
                     key={s.id}
                     type="button"
                     className={`pill-btn ${settings.currentSticker === s.id ? "active" : ""}`}
-                    onClick={() => update({ currentSticker: s.id })}
+                    onClick={() => update({ idleStyle: "sticker", currentSticker: s.id })}
                     style={{ padding: "5px 8px" }}
                   >
                     <span
-                      style={{ width: 18, height: 18, display: "inline-flex" }}
+                      style={{ width: 20, height: 20, display: "inline-flex" }}
                       dangerouslySetInnerHTML={{ __html: s.svg }}
                     />
                     <span>{s.name}</span>

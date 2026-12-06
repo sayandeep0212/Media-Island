@@ -644,7 +644,28 @@ export const MobileApp: React.FC = () => {
           </div>
 
           <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600 }}>Theme & Sticker Sync</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>Theme, Idle Notch Style & StickItUpX Stickers</div>
+
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                { id: "sticker", label: "Stickers" },
+                { id: "eyes", label: "Eyes" },
+                { id: "wave", label: "Wave" },
+                { id: "clock", label: "Clock" },
+                { id: "none", label: "Minimal" },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`m-pill ${(state?.idleStyle || "eyes") === m.id ? "active" : ""}`}
+                  style={{ padding: "4px 10px", fontSize: 11.5 }}
+                  onClick={() => send("setIdleStyle", { value: m.id })}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               {["#22d3ee", "#a855f7", "#f43f5e", "#10b981", "#f59e0b", "#3b82f6"].map((hex) => (
                 <button
@@ -661,23 +682,58 @@ export const MobileApp: React.FC = () => {
                 />
               ))}
             </div>
+
             {stickers.length > 0 && (
-              <div style={{ display: "flex", gap: 6, overflowX: "auto" }}>
-                {stickers.slice(0, 18).map((s) => (
+              <>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   <button
-                    key={s.id}
                     type="button"
-                    className={`m-pill ${state?.currentSticker === s.id ? "active" : ""}`}
-                    style={{ flexShrink: 0, padding: "5px 9px" }}
-                    onClick={() => send("setSticker", { value: s.id })}
+                    className={`m-pill ${state?.currentSticker === "random" || state?.currentSticker === "auto" ? "active" : ""}`}
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => {
+                      send("setIdleStyle", { value: "sticker" });
+                      send("setSticker", { value: "random" });
+                    }}
                   >
-                    <span
-                      style={{ width: 18, height: 18, display: "inline-flex" }}
-                      dangerouslySetInnerHTML={{ __html: s.svg }}
-                    />
+                    <Shuffle size={12} /> Random (Auto 30s)
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    className="m-pill"
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => {
+                      const pick = stickers[Math.floor(Math.random() * stickers.length)];
+                      if (pick) {
+                        send("setIdleStyle", { value: "sticker" });
+                        send("setSticker", { value: pick.id });
+                      }
+                    }}
+                  >
+                    <Sparkles size={12} /> Pick Random ({stickers.length})
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxHeight: 170, overflowY: "auto", paddingRight: 4 }}>
+                  {stickers.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`m-pill ${state?.currentSticker === s.id ? "active" : ""}`}
+                      style={{ flexShrink: 0, padding: "5px 8px" }}
+                      title={s.name}
+                      onClick={() => {
+                        send("setIdleStyle", { value: "sticker" });
+                        send("setSticker", { value: s.id });
+                      }}
+                    >
+                      <span
+                        style={{ width: 20, height: 20, display: "inline-flex" }}
+                        dangerouslySetInnerHTML={{ __html: s.svg }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         </motion.div>

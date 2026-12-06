@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Calculator, FileText, Folder, Lock, Moon, Settings, Sparkles, Terminal } from "lucide-react";
+import { Calculator, FileText, Folder, Lock, Moon, Settings, Shuffle, Sparkles, Terminal } from "lucide-react";
+import { getStickersList } from "../components/StickerBadge";
 
 function renderAppGlyph(app: { id?: string; name?: string; icon?: string; target?: string; bg?: string }, nativeDataUrl?: string) {
   if (nativeDataUrl) {
@@ -237,6 +238,11 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
   const pinned = settings?.pinnedApps ?? [];
   const glow = settings?.glow ?? {};
   const [nativeIcons, setNativeIcons] = useState<Record<string, string>>({});
+  const [stickers, setStickers] = useState<Array<{ id: string; name: string; svg: string }>>([]);
+
+  useEffect(() => {
+    getStickersList().then(setStickers).catch(() => {});
+  }, []);
 
   useEffect(() => {
     window.island
@@ -412,6 +418,77 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
             {Math.round(glow.brightness ?? 100)}%
           </span>
         </div>
+      </div>
+
+      {/* Idle Notch Style & StickItUpX Stickers */}
+      <div className="card" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "#f4f6fb" }}>
+            Idle Notch Style & StickItUpX Stickers
+          </span>
+          <div style={{ display: "flex", gap: 5 }}>
+            <button
+              type="button"
+              className={`pill-btn ${settings?.currentSticker === "random" || settings?.currentSticker === "auto" ? "active" : ""}`}
+              style={{ padding: "3px 8px", fontSize: 10.5 }}
+              onClick={() => window.island.updateSettings({ idleStyle: "sticker", currentSticker: "random" })}
+            >
+              <Shuffle size={11} /> Auto 30s
+            </button>
+            <button
+              type="button"
+              className="pill-btn"
+              style={{ padding: "3px 8px", fontSize: 10.5 }}
+              onClick={() => {
+                if (!stickers.length) return;
+                const pick = stickers[Math.floor(Math.random() * stickers.length)];
+                if (pick) window.island.updateSettings({ idleStyle: "sticker", currentSticker: pick.id });
+              }}
+            >
+              Pick Random
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {[
+            { id: "sticker", label: "Notch Stickers" },
+            { id: "eyes", label: "Animated Eyes" },
+            { id: "wave", label: "Wave" },
+            { id: "clock", label: "Clock" },
+            { id: "none", label: "Minimal" },
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`pill-btn ${(settings?.idleStyle || "eyes") === m.id ? "active" : ""}`}
+              style={{ padding: "3px 9px", fontSize: 10.5 }}
+              onClick={() => window.island.updateSettings({ idleStyle: m.id })}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {stickers.length > 0 && (
+          <div style={{ display: "flex", gap: 5, flexWrap: "wrap", maxHeight: 82, overflowY: "auto" }}>
+            {stickers.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                title={s.name}
+                className={`pill-btn ${settings?.currentSticker === s.id ? "active" : ""}`}
+                style={{ padding: "4px 6px" }}
+                onClick={() => window.island.updateSettings({ idleStyle: "sticker", currentSticker: s.id })}
+              >
+                <span
+                  style={{ width: 17, height: 17, display: "inline-flex" }}
+                  dangerouslySetInnerHTML={{ __html: s.svg }}
+                />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

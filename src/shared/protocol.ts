@@ -162,6 +162,11 @@ export const RemoteCommandSchema = z.discriminatedUnion("cmd", [
     ...authFields,
   }),
   z.object({
+    cmd: z.literal("setIdleStyle"),
+    value: z.enum(["sticker", "eyes", "wave", "clock", "none"]),
+    ...authFields,
+  }),
+  z.object({
     cmd: z.literal("setGlow"),
     value: GlowConfigSchema.partial(),
     ...authFields,
