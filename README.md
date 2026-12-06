@@ -1,4 +1,4 @@
-# Media Island (v2.0.0)
+# Media Island (v2.0.1)
 
 **Extension-free Windows Dynamic Island, System Hub & Mobile PWA Remote.**
 
@@ -6,7 +6,7 @@ Media Island transforms the top notch area of your Windows PC into a hardware-ac
 
 [![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20Installer%20(.exe)-0ea5e9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/latest/download/Media.Island.Setup.2.0.0.exe)
 [![Open Mobile Web App](https://img.shields.io/badge/Web%20App-media--island.web.app-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)](https://media-island.web.app)
-[![View Releases](https://img.shields.io/badge/GitHub%20Releases-v2.0.0-1f2937?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/tag/v2.0.0)
+[![View Releases](https://img.shields.io/badge/GitHub%20Releases-v2.0.1-1f2937?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/tag/v2.0.1)
 
 ## What's New in v2.0.0
 - **100% Extension-Free Media & Spectrum**: Automatically detects and controls every Windows media source (Chrome, Edge, Firefox, Brave, Opera, Arc, Spotify desktop, VLC, foobar2000, MPC, Apple Music, Tidal, Windows Media Player) via native Windows GSMTC + WASAPI 48-band audio FFT — no Chrome extension required.
