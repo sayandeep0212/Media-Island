@@ -112,7 +112,7 @@ export const HomeModule: React.FC<{
         )}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 9 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 9 }}>
         {/* SCREEN TIME CARD */}
         <div className="card card-interactive" onClick={() => onNavigate("screentime")}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--muted)" }}>

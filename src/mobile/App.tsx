@@ -331,6 +331,8 @@ export const MobileApp: React.FC = () => {
     setAiBusy(true);
     try {
       await send("aiCommand", { value: { prompt: clean } });
+    } catch (err: any) {
+      setAiVoiceErr(err?.message || "Failed to send command.");
     } finally {
       setAiBusy(false);
     }
