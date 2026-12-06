@@ -10,6 +10,7 @@ import {
   SkipForward,
 } from "lucide-react";
 import { interpolatePlaybackPosition } from "@shared/media-ranking";
+import { AudioSpectrum } from "../components/AudioSpectrum";
 import { StickerBadge } from "../components/StickerBadge";
 import type { MediaSnapshot } from "../types";
 
@@ -22,9 +23,8 @@ function fmtTime(sec: number): string {
 
 export const MediaModule: React.FC<{
   snapshot: MediaSnapshot;
-  fftBands: number[];
   settings: any;
-}> = ({ snapshot, fftBands, settings }) => {
+}> = ({ snapshot, settings }) => {
   const active = snapshot.active;
   const [posSec, setPosSec] = useState(0);
   const [scrubbing, setScrubbing] = useState<number | null>(null);
@@ -314,35 +314,8 @@ export const MediaModule: React.FC<{
         </div>
       </div>
 
-      {/* LIVE 48-BAND WASAPI AUDIO SPECTRUM */}
-      <div
-        className="card"
-        style={{
-          flex: 1,
-          display: "flex",
-          alignItems: "flex-end",
-          gap: 3,
-          padding: "10px 12px",
-          minHeight: 62,
-        }}
-      >
-        {fftBands.map((amp, i) => {
-          const pct = active.playing ? Math.max(8, Math.min(100, Math.round(amp * 100))) : 6;
-          return (
-            <div
-              key={i}
-              style={{
-                flex: 1,
-                height: `${pct}%`,
-                background: active.playing ? "var(--accent)" : "rgba(255,255,255,0.14)",
-                borderRadius: 99,
-                opacity: active.playing ? 0.55 + amp * 0.45 : 0.4,
-                transition: "height 70ms linear",
-              }}
-            />
-          );
-        })}
-      </div>
+      {/* LIVE 48-BAND WASAPI AUDIO SPECTRUM (GPU scaleY, zero re-renders) */}
+      <AudioSpectrum playing={active.playing} />
     </div>
   );
 };

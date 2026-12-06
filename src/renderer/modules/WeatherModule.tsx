@@ -9,13 +9,28 @@ function fmtTemp(c: number, unit: "c" | "f"): string {
 export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
   const unit: "c" | "f" = settings?.weatherUnit || "c";
   const [weather, setWeather] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
   const [cityQuery, setCityQuery] = useState("");
   const [results, setResults] = useState<any[]>([]);
 
+  const loadWeather = async (force = false) => {
+    setLoading(true);
+    try {
+      const data = await window.island.weatherGet(force);
+      setWeather(data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    window.island.weatherGet(false).then(setWeather);
-  }, [settings?.weatherLocation?.name]);
+    loadWeather(false);
+  }, [
+    settings?.weatherLocation?.name,
+    settings?.weatherLocation?.latitude,
+    settings?.weatherLocation?.longitude,
+  ]);
 
   const searchCity = async (q: string) => {
     setCityQuery(q);
@@ -76,10 +91,29 @@ export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
     );
   }
 
+  if (loading && !weather) {
+    return (
+      <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", gap: 8, color: "var(--muted)", fontSize: 12 }}>
+        <RefreshCw size={14} className="vinyl-spin" />
+        <span>Detecting device location & weather...</span>
+      </div>
+    );
+  }
+
   if (!weather) {
     return (
       <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", gap: 10 }}>
-        <button type="button" className="pill-btn active" onClick={() => setSearching(true)}>
+        <button
+          type="button"
+          className="pill-btn active"
+          onClick={async () => {
+            await window.island.weatherDetectLocation();
+            await loadWeather(true);
+          }}
+        >
+          <RefreshCw size={13} /> Retry Location
+        </button>
+        <button type="button" className="pill-btn" onClick={() => setSearching(true)}>
           <MapPin size={13} /> Choose City
         </button>
       </div>

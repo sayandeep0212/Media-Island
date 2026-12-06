@@ -12,7 +12,7 @@ import {
 } from "firebase/database";
 import { RemoteCommandSchema, type MediaSession, type RemoteCommand, type SystemStatus, type AudioDevice, type GlowConfig, type PinnedApp, type ModuleId } from "../shared/protocol";
 import type { AppLogger } from "./logger";
-import type { SecurityManager } from "./security";
+import { encryptStateEnvelope, type SecurityManager } from "./security";
 import type { FirebasePublicConfig } from "./settings";
 
 export interface SyncStatePayload {
@@ -54,6 +54,9 @@ export class FirebaseSyncService {
   private lastCmdId: string | null = null;
   private initialCmdSnapshot = true;
   private lastPushedJson = "";
+  private lastPushAt = 0;
+  private pendingPushState: SyncStatePayload | null = null;
+  private pushThrottleTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -124,17 +127,10 @@ export class FirebaseSyncService {
             this.logger.warn("firebase", "Rate limited command", { cmd: cmd.cmd });
             return;
           }
-          const verify = this.security.verifyDevice(
-            cmd.deviceId || "firebase-anon",
-            cmd.token,
-            cleanRoom
-          );
-          if (!verify.ok && verify.reason === "device_revoked") {
-            this.logger.warn("firebase", "Blocked revoked device", { deviceId: cmd.deviceId });
-            return;
-          }
-          if (verify.reason === "room_busy") {
-            this.logger.warn("firebase", "Blocked competing device while room locked", {
+          const verify = this.security.verifySignedCommand(cmd, cleanRoom);
+          if (!verify.ok) {
+            this.logger.warn("firebase", "Blocked invalid/unauthenticated remote command", {
+              reason: verify.reason,
               deviceId: cmd.deviceId,
             });
             return;
@@ -175,23 +171,59 @@ export class FirebaseSyncService {
     }
   }
 
-  pushState(state: SyncStatePayload): void {
+  pushState(state: SyncStatePayload, immediate = false): void {
     if (!this.db || !this.currentRoom) return;
-    // Strip overly large sourceIcons inside list if total payload would bloat RTDB
     const serialized = JSON.stringify(state);
     if (serialized === this.lastPushedJson) return;
-    this.lastPushedJson = serialized;
 
-    update(ref(this.db, `rooms/${this.currentRoom}`), {
-      state: {
-        ...state,
-        ts: Date.now(),
-      },
-      desktopOnline: true,
-    }).catch(() => {});
+    const flush = (payload: SyncStatePayload, jsonStr: string) => {
+      if (!this.db || !this.currentRoom) return;
+      this.lastPushedJson = jsonStr;
+      this.lastPushAt = Date.now();
+      const encrypted = encryptStateEnvelope(
+        this.security.getPairingSecret(),
+        payload as unknown as Record<string, unknown>
+      );
+      update(ref(this.db, `rooms/${this.currentRoom}`), {
+        state: encrypted,
+        desktopOnline: true,
+      }).catch(() => {});
+    };
+
+    const elapsed = Date.now() - this.lastPushAt;
+    if (immediate || elapsed >= 1500) {
+      if (this.pushThrottleTimer) {
+        clearTimeout(this.pushThrottleTimer);
+        this.pushThrottleTimer = null;
+      }
+      this.pendingPushState = null;
+      flush(state, serialized);
+      return;
+    }
+
+    this.pendingPushState = state;
+    if (!this.pushThrottleTimer) {
+      const waitMs = Math.max(120, 1500 - elapsed);
+      this.pushThrottleTimer = setTimeout(() => {
+        this.pushThrottleTimer = null;
+        const latest = this.pendingPushState;
+        this.pendingPushState = null;
+        if (latest) {
+          const latestJson = JSON.stringify(latest);
+          if (latestJson !== this.lastPushedJson) {
+            flush(latest, latestJson);
+          }
+        }
+      }, waitMs);
+    }
   }
 
   async cleanup(): Promise<void> {
+    if (this.pushThrottleTimer) {
+      clearTimeout(this.pushThrottleTimer);
+      this.pushThrottleTimer = null;
+    }
+    this.pendingPushState = null;
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

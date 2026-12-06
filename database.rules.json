@@ -25,7 +25,7 @@
         },
         "command": {
           ".write": "$roomId.length >= 6",
-          ".validate": "newData.hasChildren(['id', 'cmd', 'ts']) && newData.child('cmd').isString() && newData.child('cmd').val().length <= 40 && newData.child('ts').isNumber()"
+          ".validate": "newData.hasChildren(['id', 'cmd', 'ts', 'sig']) && newData.child('cmd').isString() && newData.child('cmd').val().length <= 40 && newData.child('sig').isString() && newData.child('sig').val().length == 64 && newData.child('ts').isNumber()"
         }
       }
     }

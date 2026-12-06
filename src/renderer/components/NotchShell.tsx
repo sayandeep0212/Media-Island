@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { MotionConfig, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   Battery,
   BatteryCharging,
@@ -19,22 +19,67 @@ import type { MediaSnapshot, SystemStatus } from "../types";
 import { ModuleIcon } from "./ModuleIcon";
 import { StickerBadge } from "./StickerBadge";
 
-const HomeModule = React.lazy(() => import("../modules/HomeModule"));
-const MediaModule = React.lazy(() => import("../modules/MediaModule"));
-const SystemModule = React.lazy(() => import("../modules/SystemModule"));
-const NotesModule = React.lazy(() => import("../modules/NotesModule"));
-const TimersModule = React.lazy(() => import("../modules/TimersModule"));
-const ClipboardModule = React.lazy(() => import("../modules/ClipboardModule"));
-const ShelfModule = React.lazy(() => import("../modules/ShelfModule"));
-const WeatherModule = React.lazy(() => import("../modules/WeatherModule"));
-const ClockModule = React.lazy(() => import("../modules/ClockModule"));
-const UnitsModule = React.lazy(() => import("../modules/UnitsModule"));
-const LinksModule = React.lazy(() => import("../modules/LinksModule"));
-const QuickActionsModule = React.lazy(() => import("../modules/QuickActionsModule"));
-const ScreenTimeModule = React.lazy(() => import("../modules/ScreenTimeModule"));
-const DropModule = React.lazy(() => import("../modules/DropModule"));
-const AiUsageModule = React.lazy(() => import("../modules/AiUsageModule"));
-const AssistantModule = React.lazy(() => import("../modules/AssistantModule"));
+const loadHome = () => import("../modules/HomeModule");
+const loadMedia = () => import("../modules/MediaModule");
+const loadSystem = () => import("../modules/SystemModule");
+const loadNotes = () => import("../modules/NotesModule");
+const loadTimers = () => import("../modules/TimersModule");
+const loadClipboard = () => import("../modules/ClipboardModule");
+const loadShelf = () => import("../modules/ShelfModule");
+const loadWeather = () => import("../modules/WeatherModule");
+const loadClock = () => import("../modules/ClockModule");
+const loadUnits = () => import("../modules/UnitsModule");
+const loadLinks = () => import("../modules/LinksModule");
+const loadQuickActions = () => import("../modules/QuickActionsModule");
+const loadScreenTime = () => import("../modules/ScreenTimeModule");
+const loadDrop = () => import("../modules/DropModule");
+const loadAiUsage = () => import("../modules/AiUsageModule");
+const loadAssistant = () => import("../modules/AssistantModule");
+
+const HomeModule = React.lazy(loadHome);
+const MediaModule = React.lazy(loadMedia);
+const SystemModule = React.lazy(loadSystem);
+const NotesModule = React.lazy(loadNotes);
+const TimersModule = React.lazy(loadTimers);
+const ClipboardModule = React.lazy(loadClipboard);
+const ShelfModule = React.lazy(loadShelf);
+const WeatherModule = React.lazy(loadWeather);
+const ClockModule = React.lazy(loadClock);
+const UnitsModule = React.lazy(loadUnits);
+const LinksModule = React.lazy(loadLinks);
+const QuickActionsModule = React.lazy(loadQuickActions);
+const ScreenTimeModule = React.lazy(loadScreenTime);
+const DropModule = React.lazy(loadDrop);
+const AiUsageModule = React.lazy(loadAiUsage);
+const AssistantModule = React.lazy(loadAssistant);
+
+class ModuleErrorBoundary extends React.Component<
+  { moduleKey: string; children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { moduleKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Render error" };
+  }
+  componentDidUpdate(prevProps: { moduleKey: string }) {
+    if (prevProps.moduleKey !== this.props.moduleKey && this.state.hasError) {
+      this.setState({ hasError: false, message: "" });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="card" style={{ color: "var(--muted)", fontSize: 12 }}>
+          Module failed to render: {this.state.message}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const COLLAPSED_WIDTH = 248;
 const COMPACT_WIDTH = 344;
@@ -55,7 +100,6 @@ export const NotchShell: React.FC = () => {
     hasAnySource: false,
     fftActive: false,
   });
-  const [fftBands, setFftBands] = useState<number[]>(() => new Array(48).fill(0));
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [timersSnap, setTimersSnap] = useState<any>(null);
   const [showCustomizeDock, setShowCustomizeDock] = useState(false);
@@ -79,7 +123,6 @@ export const NotchShell: React.FC = () => {
     const unsubs = [
       window.island.on("settings:changed", setSettings),
       window.island.on("media:snapshot", setMediaSnap),
-      window.island.on("media:fft", setFftBands),
       window.island.on("system:status", setSystemStatus),
       window.island.on("timers:changed", setTimersSnap),
       window.island.on("shell:switch-module", (modId: ModuleId) => {
@@ -98,7 +141,32 @@ export const NotchShell: React.FC = () => {
       }),
     ];
 
-    return () => unsubs.forEach((fn) => fn());
+    // Preload lazy module chunks during idle time so expanding & switching tabs is instantaneous
+    const preloadTimer = window.setTimeout(() => {
+      void Promise.all([
+        loadHome(),
+        loadMedia(),
+        loadSystem(),
+        loadWeather(),
+        loadAssistant(),
+        loadTimers(),
+        loadNotes(),
+        loadClipboard(),
+        loadShelf(),
+        loadClock(),
+        loadUnits(),
+        loadLinks(),
+        loadQuickActions(),
+        loadScreenTime(),
+        loadDrop(),
+        loadAiUsage(),
+      ]).catch(() => {});
+    }, 450);
+
+    return () => {
+      window.clearTimeout(preloadTimer);
+      unsubs.forEach((fn) => fn());
+    };
   }, []);
 
   // Update CSS accent variable
@@ -255,6 +323,7 @@ export const NotchShell: React.FC = () => {
             mediaSnap={mediaSnap}
             systemStatus={systemStatus}
             timersSnap={timersSnap}
+            settings={settings}
             onNavigate={(mod) => setActiveModule(mod)}
           />
         );
@@ -262,7 +331,6 @@ export const NotchShell: React.FC = () => {
         return (
           <MediaModule
             snapshot={mediaSnap}
-            fftBands={fftBands}
             settings={settings}
           />
         );
@@ -317,7 +385,7 @@ export const NotchShell: React.FC = () => {
             height: targetH,
             borderRadius: expanded ? 26 : 999,
           }}
-          transition={{ type: "spring", stiffness: 580, damping: 36, mass: 0.52 }}
+          transition={{ type: "spring", stiffness: 620, damping: 38, mass: 0.46 }}
           className={`notch-shell ${expanded ? "expanded-panel" : "collapsed-pill"}`}
           onClick={() => {
             if (!expanded) setExpanded(true);
@@ -611,16 +679,29 @@ export const NotchShell: React.FC = () => {
               </div>
 
               {/* MAIN MODULE CONTENT AREA */}
-              <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 14px" }}>
-                <Suspense
-                  fallback={
-                    <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: "var(--muted)", fontSize: 12 }}>
-                      Loading {currentManifest.name}...
-                    </div>
-                  }
-                >
-                  {renderActiveModule()}
-                </Suspense>
+              <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "12px 14px" }}>
+                <ModuleErrorBoundary moduleKey={activeModule}>
+                  <Suspense
+                    fallback={
+                      <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: "var(--muted)", fontSize: 12 }}>
+                        Loading {currentManifest.name}...
+                      </div>
+                    }
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={activeModule}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+                        style={{ height: "100%" }}
+                      >
+                        {renderActiveModule()}
+                      </motion.div>
+                    </AnimatePresence>
+                  </Suspense>
+                </ModuleErrorBoundary>
               </div>
 
               {/* BOTTOM REORDERABLE DOCK */}
@@ -649,11 +730,12 @@ export const NotchShell: React.FC = () => {
                       title={shortcut ? `${man.name} (${shortcut})` : man.name}
                       onClick={() => setActiveModule(modId)}
                       style={{
+                        position: "relative",
                         height: 32,
                         padding: active ? "0 10px" : "0 8px",
                         borderRadius: 10,
-                        border: active ? "1px solid var(--accent-border)" : "1px solid transparent",
-                        background: active ? "var(--accent-soft)" : "transparent",
+                        border: "1px solid transparent",
+                        background: "transparent",
                         color: active ? "#fff" : "var(--muted)",
                         display: "inline-flex",
                         alignItems: "center",
@@ -662,11 +744,27 @@ export const NotchShell: React.FC = () => {
                         fontWeight: active ? 600 : 500,
                         cursor: "pointer",
                         flexShrink: 0,
-                        transition: "all 140ms ease",
+                        transition: "color 140ms ease",
                       }}
                     >
-                      <ModuleIcon name={man.icon} size={14} />
-                      {active && <span>{man.shortName}</span>}
+                      {active && (
+                        <motion.span
+                          layoutId="notch-dock-pill"
+                          transition={{ type: "spring", stiffness: 640, damping: 40, mass: 0.45 }}
+                          style={{
+                            position: "absolute",
+                            inset: 0,
+                            borderRadius: 10,
+                            background: "var(--accent-soft)",
+                            border: "1px solid var(--accent-border)",
+                            zIndex: 0,
+                          }}
+                        />
+                      )}
+                      <span style={{ position: "relative", zIndex: 1, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <ModuleIcon name={man.icon} size={14} />
+                        {active && <span>{man.shortName}</span>}
+                      </span>
                     </button>
                   );
                 })}

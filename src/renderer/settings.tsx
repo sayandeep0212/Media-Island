@@ -491,6 +491,23 @@ const SettingsApp: React.FC = () => {
                 <div>
                   <strong>Room ID:</strong> <code>{pairing.roomCode}</code>
                 </div>
+                {pairing.pairingKey && (
+                  <div>
+                    <strong>E2EE Pairing Key:</strong>{" "}
+                    <code>{pairing.pairingKey.slice(0, 8)}••••••••</code>{" "}
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      style={{ marginLeft: 6, padding: "2px 8px", fontSize: 11 }}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(pairing.pairingKey);
+                        setStatusBanner("Copied E2EE Pairing Key to clipboard.");
+                      }}
+                    >
+                      Copy Key
+                    </button>
+                  </div>
+                )}
                 <div>
                   <strong>LAN Direct:</strong> <code>{pairing.lanUrl}</code>
                 </div>

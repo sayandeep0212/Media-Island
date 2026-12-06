@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Html5Qrcode } from "html5-qrcode";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   Bot,
   Camera,
@@ -30,9 +30,67 @@ import {
 } from "lucide-react";
 import { interpolatePlaybackPosition } from "@shared/media-ranking";
 import { computeQuotaView } from "@shared/ai-quota";
-import { loadPairingConfig, RemoteTransport } from "./transport";
+import { extractPairingKeyFromUrl, loadPairingConfig, RemoteTransport } from "./transport";
 
 type MobileTab = "media" | "system" | "ai" | "tools" | "drop";
+
+const VALID_TABS: MobileTab[] = ["media", "system", "ai", "tools", "drop"];
+
+function getInitialTab(): MobileTab {
+  const params = new URLSearchParams(window.location.search);
+  const q = (params.get("tab") || "").toLowerCase() as MobileTab;
+  if (VALID_TABS.includes(q)) return q;
+  const hash = window.location.hash.replace(/^#\/?/, "").toLowerCase() as MobileTab;
+  if (VALID_TABS.includes(hash)) return hash;
+  const seg = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase() as MobileTab;
+  if (VALID_TABS.includes(seg)) return seg;
+  return "media";
+}
+
+function toArray<T = any>(val: unknown): T[] {
+  if (Array.isArray(val)) return val as T[];
+  if (val && typeof val === "object") return Object.values(val) as T[];
+  return [];
+}
+
+class TabErrorBoundary extends React.Component<
+  { tabKey: string; children: React.ReactNode },
+  { error: string | null }
+> {
+  constructor(props: { tabKey: string; children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { error: err?.message || "Unexpected render error" };
+  }
+  componentDidUpdate(prevProps: { tabKey: string }) {
+    if (prevProps.tabKey !== this.props.tabKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: "#fb7185" }}>
+            View recovered from an error
+          </div>
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>{this.state.error}</div>
+          <button
+            type="button"
+            className="m-pill active"
+            style={{ alignSelf: "flex-start" }}
+            onClick={() => this.setState({ error: null })}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function fmtTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -49,7 +107,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 export const MobileApp: React.FC = () => {
-  const [tab, setTab] = useState<MobileTab>("media");
+  const [tab, setTab] = useState<MobileTab>(getInitialTab);
   const [state, setState] = useState<any>(null);
   const [fftBands, setFftBands] = useState<number[]>(() => new Array(32).fill(0));
   const [connStatus, setConnStatus] = useState<{
@@ -61,12 +119,14 @@ export const MobileApp: React.FC = () => {
   const [scanningQr, setScanningQr] = useState(false);
   const [roomDraft, setRoomDraft] = useState("");
   const [lanDraft, setLanDraft] = useState("");
+  const [keyDraft, setKeyDraft] = useState("");
   const [stickers, setStickers] = useState<any[]>([]);
   const [clipInput, setClipInput] = useState("");
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [uploadMsg, setUploadMsg] = useState("");
   const [posSec, setPosSec] = useState(0);
+  const [volDraft, setVolDraft] = useState<number | null>(null);
   const [confirmPower, setConfirmPower] = useState<"restart" | "shutdown" | null>(null);
   const [capturingShot, setCapturingShot] = useState(false);
   const [aiInput, setAiInput] = useState("");
@@ -81,12 +141,16 @@ export const MobileApp: React.FC = () => {
   const speechRecRef = useRef<any>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const transportRef = useRef<RemoteTransport | null>(null);
+  const volThrottleRef = useRef<number | null>(null);
+  const latestVolRef = useRef<number>(50);
+  const aiEndRef = useRef<HTMLDivElement | null>(null);
   const qrRegionId = "qr-reader-region";
 
   useEffect(() => {
     const initial = loadPairingConfig();
     setRoomDraft(initial.room);
     setLanDraft(initial.lanUrl);
+    setKeyDraft(initial.pairingKey);
 
     const transport = new RemoteTransport(
       initial,
@@ -118,13 +182,17 @@ export const MobileApp: React.FC = () => {
   }, [state?.accentColor]);
 
   useEffect(() => {
+    if (state?.activeMedia) {
+      setPosSec(interpolatePlaybackPosition(state.activeMedia));
+    }
+    if (tab !== "media" || !state?.activeMedia?.playing) return;
     const timer = window.setInterval(() => {
       if (state?.activeMedia) {
         setPosSec(interpolatePlaybackPosition(state.activeMedia));
       }
     }, 350);
     return () => window.clearInterval(timer);
-  }, [state?.activeMedia]);
+  }, [tab, state?.activeMedia]);
 
   useEffect(() => {
     if (tab !== "ai") return;
@@ -150,13 +218,39 @@ export const MobileApp: React.FC = () => {
     return () => window.clearInterval(t);
   }, [aiRecording]);
 
-  const send = (cmd: string, extra?: Record<string, unknown>) =>
-    transportRef.current?.sendCommand(cmd, extra);
+  const send = useCallback(
+    (cmd: string, extra?: Record<string, unknown>) =>
+      transportRef.current?.sendCommand(cmd, extra),
+    []
+  );
+
+  const handleVolumeSlide = (nextVal: number) => {
+    setVolDraft(nextVal);
+    latestVolRef.current = nextVal;
+    if (!volThrottleRef.current) {
+      volThrottleRef.current = window.setTimeout(() => {
+        volThrottleRef.current = null;
+        void send("setVolume", { value: latestVolRef.current });
+      }, 65);
+    }
+  };
+
+  const commitVolumeSlide = () => {
+    if (volThrottleRef.current) {
+      window.clearTimeout(volThrottleRef.current);
+      volThrottleRef.current = null;
+    }
+    if (volDraft !== null) {
+      void send("setVolume", { value: volDraft });
+      setVolDraft(null);
+    }
+  };
 
   const startQrScanner = async () => {
     setScanningQr(true);
     setTimeout(async () => {
       try {
+        const { Html5Qrcode } = await import("html5-qrcode");
         const scanner = new Html5Qrcode(qrRegionId);
         await scanner.start(
           { facingMode: "environment" },
@@ -166,10 +260,17 @@ export const MobileApp: React.FC = () => {
               const url = new URL(decoded);
               const r = url.searchParams.get("room") || "";
               const l = url.searchParams.get("lan") || "";
-              if (r || l) {
+              const k = extractPairingKeyFromUrl(url);
+              if (r || l || k) {
                 setRoomDraft(r);
                 setLanDraft(l);
-                transportRef.current?.updateConfig({ room: r, lanUrl: l, token: "" });
+                if (k) setKeyDraft(k);
+                transportRef.current?.updateConfig({
+                  room: r,
+                  lanUrl: l,
+                  ...(k ? { pairingKey: k } : {}),
+                  token: "",
+                });
                 scanner.stop().catch(() => {});
                 setScanningQr(false);
                 setShowPairModal(false);
@@ -196,12 +297,148 @@ export const MobileApp: React.FC = () => {
   const activeMedia = state?.activeMedia;
   const sys = state?.system;
   const pom = state?.timersSummary?.pomodoro;
+  const sessions = toArray(state?.sessions);
+  const audioDevices = toArray(state?.audioDevices);
+  const pinnedApps = toArray(state?.pinnedApps);
+  const dropOffers = toArray(state?.dropOffers);
+  const aiChat = toArray(state?.aiChat);
+  const groqQ = useMemo(
+    () => computeQuotaView(state?.aiQuota?.groq, "Groq", nowMs),
+    [state?.aiQuota?.groq, nowMs]
+  );
+  const geminiQ = useMemo(
+    () => computeQuotaView(state?.aiQuota?.gemini, "Gemini", nowMs),
+    [state?.aiQuota?.gemini, nowMs]
+  );
   const currentStickerObj = useMemo(
     () => stickers.find((s) => s.id === state?.currentSticker) ?? stickers[0],
     [stickers, state?.currentSticker]
   );
 
+  useEffect(() => {
+    if (tab === "ai") {
+      aiEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [tab, aiChat.length]);
+
+  const submitAiText = async (promptText: string) => {
+    const clean = promptText.trim();
+    if (!clean || aiBusy) return;
+    setAiVoiceErr("");
+    setAiBusy(true);
+    try {
+      await send("aiCommand", { value: { prompt: clean } });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const toggleMobileVoice = async () => {
+    setAiVoiceErr("");
+    if (aiRecording && speechRecRef.current) {
+      try { speechRecRef.current.stop(); } catch {}
+      speechRecRef.current = null;
+      setAiRecording(false);
+      return;
+    }
+    if (aiRecording && mediaRecRef.current) {
+      mediaRecRef.current.stop();
+      setAiRecording(false);
+      return;
+    }
+
+    if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "";
+        const rec = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+        const actualMime = rec.mimeType || mimeType || "audio/webm";
+        audioChunksRef.current = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        };
+        rec.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(audioChunksRef.current, { type: actualMime });
+          if (blob.size < 350) {
+            setAiVoiceErr("Voice clip too short. Tap Mic, speak, then tap again.");
+            return;
+          }
+          setAiBusy(true);
+          try {
+            const buf = await blob.arrayBuffer();
+            await send("aiCommand", {
+              value: {
+                prompt: "",
+                audioBase64: arrayBufferToBase64(buf),
+                audioMime: actualMime.split(";")[0],
+              },
+            });
+          } finally {
+            setAiBusy(false);
+          }
+        };
+        mediaRecRef.current = rec;
+        rec.start(250);
+        setAiRecording(true);
+        return;
+      } catch (err: any) {
+        setAiVoiceErr(err?.message || "Mic permission unavailable.");
+      }
+    }
+
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRec) {
+      try {
+        const sr = new SpeechRec();
+        sr.lang = "en-US";
+        sr.interimResults = false;
+        sr.maxAlternatives = 1;
+        sr.onresult = async (ev: any) => {
+          const spoken = ev?.results?.[0]?.[0]?.transcript || "";
+          setAiRecording(false);
+          speechRecRef.current = null;
+          if (spoken.trim()) {
+            await submitAiText(spoken.trim());
+          }
+        };
+        sr.onerror = (ev: any) => {
+          setAiRecording(false);
+          speechRecRef.current = null;
+          setAiVoiceErr(
+            ev?.error === "not-allowed"
+              ? "Allow microphone permission in browser (use https://media-island.web.app)."
+              : `Voice error: ${ev?.error || "unavailable"}`
+          );
+        };
+        sr.onend = () => {
+          setAiRecording(false);
+          speechRecRef.current = null;
+        };
+        speechRecRef.current = sr;
+        sr.start();
+        setAiRecording(true);
+        return;
+      } catch {
+        setAiRecording(false);
+      }
+    }
+
+    if (!window.isSecureContext) {
+      setAiVoiceErr("Voice mic requires HTTPS. Open https://media-island.web.app to use voice commands.");
+    } else {
+      setAiVoiceErr("Microphone not supported or permission denied on this browser.");
+    }
+  };
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="mobile-app">
       {/* HEADER */}
       <header
@@ -232,12 +469,21 @@ export const MobileApp: React.FC = () => {
         </button>
       </header>
 
+      <TabErrorBoundary tabKey={tab}>
+      <AnimatePresence mode="wait" initial={false}>
       {/* SCREEN 1: MEDIA */}
       {tab === "media" && (
-        <>
-          {state?.sessions?.length > 1 && (
+        <motion.div
+          key="tab-media"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
+          {sessions.length > 1 && (
             <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
-              {state.sessions.map((s: any) => (
+              {sessions.map((s: any) => (
                 <button
                   key={s.sessionId}
                   type="button"
@@ -371,20 +617,26 @@ export const MobileApp: React.FC = () => {
               </button>
             </div>
 
-            {/* LIVE FFT BAR STRIP */}
+            {/* LIVE FFT BAR STRIP (GPU scaleY) */}
             <div style={{ width: "100%", height: 34, display: "flex", alignItems: "flex-end", gap: 2.5 }}>
-              {fftBands.map((amp, i) => (
-                <div
-                  key={i}
-                  style={{
-                    flex: 1,
-                    height: `${activeMedia?.playing ? Math.max(10, Math.round(amp * 100)) : 8}%`,
-                    background: "var(--accent)",
-                    borderRadius: 4,
-                    opacity: activeMedia?.playing ? 0.85 : 0.25,
-                  }}
-                />
-              ))}
+              {fftBands.map((amp, i) => {
+                const scale = activeMedia?.playing ? Math.max(0.1, Math.min(1, amp)) : 0.08;
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      flex: 1,
+                      height: "100%",
+                      transformOrigin: "bottom",
+                      transform: `scaleY(${scale.toFixed(3)})`,
+                      background: "var(--accent)",
+                      borderRadius: 4,
+                      opacity: activeMedia?.playing ? 0.85 : 0.25,
+                      transition: "transform 65ms linear",
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
 
@@ -425,12 +677,19 @@ export const MobileApp: React.FC = () => {
               </div>
             )}
           </div>
-        </>
+        </motion.div>
       )}
 
       {/* SCREEN 2: SYSTEM */}
       {tab === "system" && (
-        <>
+        <motion.div
+          key="tab-system"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
           <div className="m-card" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, textAlign: "center" }}>
             <div>
               <div style={{ fontSize: 10.5, color: "var(--muted)" }}>CPU</div>
@@ -456,7 +715,7 @@ export const MobileApp: React.FC = () => {
 
           <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>PC Volume ({Math.round(sys?.volume ?? 0)}%)</span>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>PC Volume ({Math.round(volDraft ?? sys?.volume ?? 0)}%)</span>
               <button
                 type="button"
                 className="m-pill"
@@ -470,18 +729,21 @@ export const MobileApp: React.FC = () => {
               type="range"
               min={0}
               max={100}
-              value={Math.max(0, sys?.volume ?? 50)}
-              onChange={(e) => send("setVolume", { value: Number(e.target.value) })}
+              value={volDraft ?? Math.max(0, sys?.volume ?? 50)}
+              onChange={(e) => handleVolumeSlide(Number(e.target.value))}
+              onPointerUp={commitVolumeSlide}
+              onMouseUp={commitVolumeSlide}
+              onTouchEnd={commitVolumeSlide}
               style={{ width: "100%", accentColor: state?.accentColor || "#22d3ee" }}
             />
 
-            {state?.audioDevices?.length > 0 && (
+            {audioDevices.length > 0 && (
               <select
                 className="m-input"
-                value={state.audioDevices.find((d: any) => d.isDefault)?.id || ""}
+                value={audioDevices.find((d: any) => d.isDefault)?.id || ""}
                 onChange={(e) => send("setAudioDevice", { value: e.target.value })}
               >
-                {state.audioDevices.map((d: any) => (
+                {audioDevices.map((d: any) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
                   </option>
@@ -594,27 +856,29 @@ export const MobileApp: React.FC = () => {
                     {new Date(state.screenshotMeta.capturedAt).toLocaleTimeString()} ·{" "}
                     {state.screenshotMeta.width}×{state.screenshotMeta.height}
                   </span>
-                  <a
-                    href={
-                      transportRef.current?.getScreenshotDownloadUrl() ||
-                      state.screenshotMeta.previewDataUrl
-                    }
-                    download={`media-island-screen-${state.screenshotMeta.id}.jpg`}
+                  <button
+                    type="button"
                     className="m-pill active"
-                    style={{ textDecoration: "none" }}
+                    onClick={() =>
+                      transportRef.current?.downloadSignedPath(
+                        "/api/screenshot/latest",
+                        `media-island-screen-${state.screenshotMeta.id}.jpg`,
+                        state.screenshotMeta.previewDataUrl
+                      )
+                    }
                   >
                     <Download size={13} /> Save to Phone
-                  </a>
+                  </button>
                 </div>
               </>
             )}
           </div>
 
-          {state?.pinnedApps?.length > 0 && (
+          {pinnedApps.length > 0 && (
             <div className="m-card">
               <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>Launch on PC</div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {state.pinnedApps.map((a: any) => (
+                {pinnedApps.map((a: any) => (
                   <button
                     key={a.id}
                     type="button"
@@ -627,132 +891,19 @@ export const MobileApp: React.FC = () => {
               </div>
             </div>
           )}
-        </>
+        </motion.div>
       )}
 
       {/* SCREEN 3: AI CHAT, VOICE & QUOTA */}
-      {tab === "ai" && (() => {
-        const groqQ = computeQuotaView(state?.aiQuota?.groq, "Groq", nowMs);
-        const geminiQ = computeQuotaView(state?.aiQuota?.gemini, "Gemini", nowMs);
-        const submitAiText = async (promptText: string) => {
-          const clean = promptText.trim();
-          if (!clean || aiBusy) return;
-          setAiVoiceErr("");
-          setAiBusy(true);
-          try {
-            await send("aiCommand", { value: { prompt: clean } });
-          } finally {
-            setAiBusy(false);
-          }
-        };
-
-        const toggleMobileVoice = async () => {
-          setAiVoiceErr("");
-          if (aiRecording && speechRecRef.current) {
-            try { speechRecRef.current.stop(); } catch {}
-            speechRecRef.current = null;
-            setAiRecording(false);
-            return;
-          }
-          if (aiRecording && mediaRecRef.current) {
-            mediaRecRef.current.stop();
-            setAiRecording(false);
-            return;
-          }
-
-          if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
-            try {
-              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-              const mimeType = MediaRecorder.isTypeSupported("audio/webm")
-                ? "audio/webm"
-                : MediaRecorder.isTypeSupported("audio/mp4")
-                ? "audio/mp4"
-                : "";
-              const rec = mimeType
-                ? new MediaRecorder(stream, { mimeType })
-                : new MediaRecorder(stream);
-              const actualMime = rec.mimeType || mimeType || "audio/webm";
-              audioChunksRef.current = [];
-              rec.ondataavailable = (ev) => {
-                if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-              };
-              rec.onstop = async () => {
-                stream.getTracks().forEach((t) => t.stop());
-                const blob = new Blob(audioChunksRef.current, { type: actualMime });
-                if (blob.size < 350) {
-                  setAiVoiceErr("Voice clip too short. Tap Mic, speak, then tap again.");
-                  return;
-                }
-                setAiBusy(true);
-                try {
-                  const buf = await blob.arrayBuffer();
-                  await send("aiCommand", {
-                    value: {
-                      prompt: "",
-                      audioBase64: arrayBufferToBase64(buf),
-                      audioMime: actualMime.split(";")[0],
-                    },
-                  });
-                } finally {
-                  setAiBusy(false);
-                }
-              };
-              mediaRecRef.current = rec;
-              rec.start(250);
-              setAiRecording(true);
-              return;
-            } catch (err: any) {
-              // Fall through to SpeechRecognition if MediaRecorder fails
-              setAiVoiceErr(err?.message || "Mic permission unavailable.");
-            }
-          }
-
-          const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-          if (SpeechRec) {
-            try {
-              const sr = new SpeechRec();
-              sr.lang = "en-US";
-              sr.interimResults = false;
-              sr.maxAlternatives = 1;
-              sr.onresult = async (ev: any) => {
-                const spoken = ev?.results?.[0]?.[0]?.transcript || "";
-                setAiRecording(false);
-                speechRecRef.current = null;
-                if (spoken.trim()) {
-                  await submitAiText(spoken.trim());
-                }
-              };
-              sr.onerror = (ev: any) => {
-                setAiRecording(false);
-                speechRecRef.current = null;
-                setAiVoiceErr(
-                  ev?.error === "not-allowed"
-                    ? "Allow microphone permission in browser (use https://media-island.web.app)."
-                    : `Voice error: ${ev?.error || "unavailable"}`
-                );
-              };
-              sr.onend = () => {
-                setAiRecording(false);
-                speechRecRef.current = null;
-              };
-              speechRecRef.current = sr;
-              sr.start();
-              setAiRecording(true);
-              return;
-            } catch {
-              setAiRecording(false);
-            }
-          }
-
-          if (!window.isSecureContext) {
-            setAiVoiceErr("Voice mic requires HTTPS. Open https://media-island.web.app to use voice commands.");
-          } else {
-            setAiVoiceErr("Microphone not supported or permission denied on this browser.");
-          }
-        };
-
-        return (
-          <>
+      {tab === "ai" && (
+        <motion.div
+          key="tab-ai"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
             {/* Live Groq & Gemini Quota Card */}
             <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -837,7 +988,7 @@ export const MobileApp: React.FC = () => {
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 320, overflowY: "auto" }}>
-                {!(state?.aiChat?.length) ? (
+                {aiChat.length === 0 ? (
                   <div style={{ color: "var(--muted)", fontSize: 12, textAlign: "center", padding: "14px 6px", display: "flex", flexDirection: "column", gap: 10 }}>
                     <div>Ask a question or command your laptop by chat or voice.</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center" }}>
@@ -854,42 +1005,46 @@ export const MobileApp: React.FC = () => {
                     </div>
                   </div>
                 ) : (
-                  state.aiChat.map((m: any) => (
-                    <div
-                      key={m.id}
-                      style={{
-                        alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-                        maxWidth: "85%",
-                        background: m.role === "user" ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
-                        border: m.role === "user" ? "1px solid var(--accent-border)" : "1px solid var(--border)",
-                        borderRadius: 12,
-                        padding: "8px 10px",
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <div>{m.text}</div>
-                      {m.actionsExecuted?.length > 0 && (
-                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                          {m.actionsExecuted.map((a: string, i: number) => (
-                            <span
-                              key={i}
-                              style={{ fontSize: 10, padding: "2px 6px", borderRadius: 6, background: "rgba(16,185,129,0.2)", color: "#34d399" }}
-                            >
-                              {a}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {m.providerUsed && (
-                        <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3 }}>
-                          via {m.providerUsed}
-                          {m.inputMode === "voice" ? " · voice" : ""}
-                          {m.failoverNotice ? ` · ${m.failoverNotice}` : ""}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                  aiChat.map((m: any, idx: number) => {
+                    const actions = toArray<string>(m?.actionsExecuted);
+                    return (
+                      <div
+                        key={m?.id || idx}
+                        style={{
+                          alignSelf: m?.role === "user" ? "flex-end" : "flex-start",
+                          maxWidth: "85%",
+                          background: m?.role === "user" ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
+                          border: m?.role === "user" ? "1px solid var(--accent-border)" : "1px solid var(--border)",
+                          borderRadius: 12,
+                          padding: "8px 10px",
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div>{String(m?.text ?? "")}</div>
+                        {actions.length > 0 && (
+                          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                            {actions.map((a, i) => (
+                              <span
+                                key={i}
+                                style={{ fontSize: 10, padding: "2px 6px", borderRadius: 6, background: "rgba(16,185,129,0.2)", color: "#34d399" }}
+                              >
+                                {String(a)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {m?.providerUsed && (
+                          <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3 }}>
+                            via {m.providerUsed}
+                            {m.inputMode === "voice" ? " · voice" : ""}
+                            {m.failoverNotice ? ` · ${m.failoverNotice}` : ""}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
+                <div ref={aiEndRef} />
               </div>
 
               {aiVoiceErr && (
@@ -932,13 +1087,19 @@ export const MobileApp: React.FC = () => {
                 </button>
               </form>
             </div>
-          </>
-        );
-      })()}
+        </motion.div>
+      )}
 
-      {/* SCREEN 3: TOOLS (Timers, Clipboard Push, Notes) */}
+      {/* SCREEN 4: TOOLS (Timers, Clipboard Push, Notes) */}
       {tab === "tools" && (
-        <>
+        <motion.div
+          key="tab-tools"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
           <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>Focus Timer</span>
@@ -1020,12 +1181,19 @@ export const MobileApp: React.FC = () => {
               Save to PC Notes
             </button>
           </div>
-        </>
+        </motion.div>
       )}
 
-      {/* SCREEN 4: DROP */}
+      {/* SCREEN 5: DROP */}
       {tab === "drop" && (
-        <>
+        <motion.div
+          key="tab-drop"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+        >
           <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ fontSize: 13.5, fontWeight: 600 }}>Send File to PC (LAN up to 50 MB)</div>
             <label className="m-pill active" style={{ cursor: "pointer", padding: "12px 16px" }}>
@@ -1051,27 +1219,34 @@ export const MobileApp: React.FC = () => {
 
           <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ fontSize: 13, fontWeight: 600 }}>Files Shared From PC</div>
-            {!(state?.dropOffers?.length) ? (
+            {dropOffers.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--muted)" }}>
                 Drop files inside the PC Drop module to download them here.
               </div>
             ) : (
-              state.dropOffers.map((item: any) => (
-                <a
+              dropOffers.map((item: any) => (
+                <button
                   key={item.id}
-                  href={transportRef.current?.getDropDownloadUrl(item.id) || "#"}
-                  download={item.fileName}
+                  type="button"
                   className="m-pill"
-                  style={{ justifyContent: "space-between", textDecoration: "none" }}
+                  style={{ justifyContent: "space-between", width: "100%" }}
+                  onClick={() =>
+                    transportRef.current?.downloadSignedPath(
+                      `/api/drop/download/${encodeURIComponent(item.id)}`,
+                      item.fileName
+                    )
+                  }
                 >
                   <span>{item.fileName}</span>
                   <Download size={14} />
-                </a>
+                </button>
               ))
             )}
           </div>
-        </>
+        </motion.div>
       )}
+      </AnimatePresence>
+      </TabErrorBoundary>
 
       {/* PAIR MODAL */}
       {showPairModal && (
@@ -1103,11 +1278,23 @@ export const MobileApp: React.FC = () => {
               </button>
             )}
 
+            {connStatus.error && (
+              <div style={{ fontSize: 12, color: "#fb7185", padding: "6px 8px", borderRadius: 8, background: "rgba(244,63,94,0.12)" }}>
+                {connStatus.error}
+              </div>
+            )}
+
             <input
               className="m-input"
               placeholder="Room ID"
               value={roomDraft}
               onChange={(e) => setRoomDraft(e.target.value)}
+            />
+            <input
+              className="m-input"
+              placeholder="E2EE Pairing Key (auto-filled when scanning QR)"
+              value={keyDraft}
+              onChange={(e) => setKeyDraft(e.target.value)}
             />
             <input
               className="m-input"
@@ -1121,13 +1308,14 @@ export const MobileApp: React.FC = () => {
               onClick={() => {
                 transportRef.current?.updateConfig({
                   room: roomDraft.trim(),
+                  pairingKey: keyDraft.trim(),
                   lanUrl: lanDraft.trim(),
                   token: "",
                 });
                 setShowPairModal(false);
               }}
             >
-              Connect
+              Connect Securely
             </button>
           </div>
         </div>
@@ -1135,47 +1323,46 @@ export const MobileApp: React.FC = () => {
 
       {/* BOTTOM NAVIGATION */}
       <nav className="m-nav">
-        <button
-          type="button"
-          className={`m-nav-btn ${tab === "media" ? "active" : ""}`}
-          onClick={() => setTab("media")}
-        >
-          <Music2 size={18} />
-          <span>Media</span>
-        </button>
-        <button
-          type="button"
-          className={`m-nav-btn ${tab === "system" ? "active" : ""}`}
-          onClick={() => setTab("system")}
-        >
-          <Cpu size={18} />
-          <span>System</span>
-        </button>
-        <button
-          type="button"
-          className={`m-nav-btn ${tab === "ai" ? "active" : ""}`}
-          onClick={() => setTab("ai")}
-        >
-          <Bot size={18} />
-          <span>AI</span>
-        </button>
-        <button
-          type="button"
-          className={`m-nav-btn ${tab === "tools" ? "active" : ""}`}
-          onClick={() => setTab("tools")}
-        >
-          <Wrench size={18} />
-          <span>Tools</span>
-        </button>
-        <button
-          type="button"
-          className={`m-nav-btn ${tab === "drop" ? "active" : ""}`}
-          onClick={() => setTab("drop")}
-        >
-          <Send size={18} />
-          <span>Drop</span>
-        </button>
+        {(
+          [
+            { id: "media", label: "Media", Icon: Music2 },
+            { id: "system", label: "System", Icon: Cpu },
+            { id: "ai", label: "AI", Icon: Bot },
+            { id: "tools", label: "Tools", Icon: Wrench },
+            { id: "drop", label: "Drop", Icon: Send },
+          ] as Array<{ id: MobileTab; label: string; Icon: React.ComponentType<{ size?: number }> }>
+        ).map(({ id, label, Icon }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`m-nav-btn ${active ? "active" : ""}`}
+              onClick={() => setTab(id)}
+            >
+              {active && (
+                <motion.span
+                  layoutId="mobile-nav-pill"
+                  transition={{ type: "spring", stiffness: 580, damping: 38, mass: 0.45 }}
+                  style={{
+                    position: "absolute",
+                    inset: "2px 6px",
+                    borderRadius: 12,
+                    background: "var(--accent-soft)",
+                    border: "1px solid var(--accent-border)",
+                    zIndex: 0,
+                  }}
+                />
+              )}
+              <span style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+                <Icon size={18} />
+                <span>{label}</span>
+              </span>
+            </button>
+          );
+        })}
       </nav>
     </div>
+    </MotionConfig>
   );
 };

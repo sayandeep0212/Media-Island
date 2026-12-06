@@ -1,6 +1,7 @@
 export interface PairingConfig {
   room: string;
   lanUrl: string;
+  pairingKey: string;
   deviceId: string;
   token: string;
   dbUrl: string;
@@ -8,10 +9,17 @@ export interface PairingConfig {
 
 const DEFAULT_DB_URL = "https://media-island-default-rtdb.firebaseio.com";
 
+export function extractPairingKeyFromUrl(url: URL): string {
+  const hash = (url.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(hash);
+  return (hashParams.get("k") || url.searchParams.get("k") || "").trim();
+}
+
 export function loadPairingConfig(): PairingConfig {
-  const params = new URLSearchParams(window.location.search);
-  const urlRoom = params.get("room") || "";
-  const urlLan = params.get("lan") || "";
+  const curUrl = new URL(window.location.href);
+  const urlRoom = curUrl.searchParams.get("room") || "";
+  const urlLan = curUrl.searchParams.get("lan") || "";
+  const urlKey = extractPairingKeyFromUrl(curUrl);
 
   let deviceId = localStorage.getItem("mi_device_id");
   if (!deviceId) {
@@ -21,6 +29,7 @@ export function loadPairingConfig(): PairingConfig {
 
   const savedRoom = localStorage.getItem("mi_room") || "";
   const savedLan = localStorage.getItem("mi_lan") || "";
+  const savedKey = localStorage.getItem("mi_key") || "";
   const savedToken = localStorage.getItem("mi_token") || "";
 
   const room = (urlRoom || savedRoom).trim();
@@ -28,23 +37,109 @@ export function loadPairingConfig(): PairingConfig {
     urlLan ||
     (window.location.port === "47890" ? window.location.origin : savedLan)
   ).replace(/\/+$/, "");
+  const pairingKey = (urlKey || savedKey).trim();
 
   if (urlRoom) localStorage.setItem("mi_room", room);
   if (urlLan) localStorage.setItem("mi_lan", lanUrl);
+  if (urlKey) {
+    localStorage.setItem("mi_key", pairingKey);
+    // Strip secret fragment from URL bar / browser history immediately
+    curUrl.hash = "";
+    curUrl.searchParams.delete("k");
+    window.history.replaceState({}, "", curUrl.toString());
+  }
 
   return {
     room,
     lanUrl,
+    pairingKey,
     deviceId,
     token: savedToken,
     dbUrl: DEFAULT_DB_URL,
   };
 }
 
+function stableSerialize(value: unknown): string {
+  if (value === undefined || value === null) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => stableSerialize(v)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSerialize(obj[k])}`).join(",")}}`;
+}
+
+function bytesToHex(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  return window.crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+}
+
+async function signHmac(secret: string, canonical: string): Promise<string> {
+  const key = await importHmacKey(secret);
+  const sig = await window.crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(canonical)
+  );
+  return bytesToHex(sig);
+}
+
+async function decryptStatePayload(
+  secret: string,
+  env: { e2e?: number; iv?: string; ct?: string }
+): Promise<Record<string, any>> {
+  const rawHash = await window.crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(secret)
+  );
+  const aesKey = await window.crypto.subtle.importKey(
+    "raw",
+    rawHash,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"]
+  );
+  const iv = base64ToBytes(env.iv || "");
+  const ct = base64ToBytes(env.ct || "");
+  const plain = await window.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv },
+    aesKey,
+    ct
+  );
+  return JSON.parse(new TextDecoder().decode(plain)) as Record<string, any>;
+}
+
 export class RemoteTransport {
   private ws: WebSocket | null = null;
   private eventSource: EventSource | null = null;
   private lanConnected = false;
+  private cloudState: Record<string, any> = {};
   private config: PairingConfig;
   private heartbeatTimer: number | null = null;
 
@@ -65,6 +160,7 @@ export class RemoteTransport {
     this.config = { ...this.config, ...next };
     if (next.room !== undefined) localStorage.setItem("mi_room", this.config.room);
     if (next.lanUrl !== undefined) localStorage.setItem("mi_lan", this.config.lanUrl);
+    if (next.pairingKey !== undefined) localStorage.setItem("mi_key", this.config.pairingKey);
     if (next.token !== undefined) localStorage.setItem("mi_token", this.config.token);
     this.connect();
   }
@@ -75,12 +171,18 @@ export class RemoteTransport {
       this.onStatus({ mode: "disconnected", label: "Scan Desktop QR to Pair" });
       return;
     }
+    if (!this.config.pairingKey) {
+      this.onStatus({
+        mode: "disconnected",
+        label: "E2EE Key Required",
+        error: "Scan the updated Desktop QR code to establish end-to-end encrypted sync.",
+      });
+      return;
+    }
 
-    // Attempt direct LAN WebSocket first when LAN URL is available
     if (this.config.lanUrl) {
       this.connectLan();
     }
-    // Always maintain Cloud Firebase RTDB fallback when room ID exists
     if (this.config.room) {
       this.connectCloud();
       this.startPresenceHeartbeat();
@@ -89,6 +191,7 @@ export class RemoteTransport {
 
   disconnect(): void {
     this.lanConnected = false;
+    this.cloudState = {};
     if (this.heartbeatTimer) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -107,32 +210,66 @@ export class RemoteTransport {
     }
   }
 
+  private async decodeIncomingState(raw: Record<string, any>): Promise<Record<string, any> | null> {
+    if (raw && raw.e2e === 1 && typeof raw.iv === "string" && typeof raw.ct === "string") {
+      if (!this.config.pairingKey) {
+        this.onStatus({
+          mode: "disconnected",
+          label: "E2EE Key Missing",
+          error: "Scan Desktop QR to decrypt state.",
+        });
+        return null;
+      }
+      try {
+        return await decryptStatePayload(this.config.pairingKey, raw);
+      } catch {
+        this.onStatus({
+          mode: "disconnected",
+          label: "Verification Failed",
+          error: "Pairing key mismatch or tampered packet detected. Re-scan Desktop QR.",
+        });
+        return null;
+      }
+    }
+    return raw;
+  }
+
   private connectLan(): void {
     try {
       const wsUrl = this.config.lanUrl.replace(/^http/i, "ws");
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
 
-      ws.onopen = () => {
+      ws.onopen = async () => {
         this.lanConnected = true;
-        this.onStatus({ mode: "lan", label: "LAN Direct (<5ms)" });
-        if (this.config.room && !this.config.token) {
-          ws.send(
-            JSON.stringify({
-              type: "pair",
-              deviceId: this.config.deviceId,
-              label: navigator.userAgent.includes("Android") ? "Android Phone" : "Mobile Remote",
-              room: this.config.room,
-            })
+        this.onStatus({ mode: "lan", label: "LAN E2EE (<5ms)" });
+        if (this.config.room && this.config.pairingKey) {
+          const ts = Date.now();
+          const sig = await signHmac(
+            this.config.pairingKey,
+            `pair-v1|${this.config.deviceId}|${this.config.room}|${ts}`
           );
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: this.config.token ? "auth" : "pair",
+                deviceId: this.config.deviceId,
+                label: navigator.userAgent.includes("Android") ? "Android Phone" : "Mobile Remote",
+                room: this.config.room,
+                ts,
+                sig,
+              })
+            );
+          }
         }
       };
 
-      ws.onmessage = (ev) => {
+      ws.onmessage = async (ev) => {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === "state") {
-            this.onState(msg);
+            const decoded = await this.decodeIncomingState(msg);
+            if (decoded) this.onState(decoded);
           } else if (msg.type === "fft" && Array.isArray(msg.bands)) {
             this.onFft(msg.bands);
           } else if (msg.type === "pair_result") {
@@ -142,12 +279,20 @@ export class RemoteTransport {
             } else if (msg.error) {
               this.onStatus({ mode: "lan", label: "Pairing blocked", error: msg.error });
             }
-          } else if (msg.type === "error" && msg.error === "room_busy") {
-            this.onStatus({
-              mode: "disconnected",
-              label: "Room locked by another phone",
-              error: "Another phone is currently active in this room.",
-            });
+          } else if (msg.type === "error") {
+            if (msg.error === "room_busy") {
+              this.onStatus({
+                mode: "disconnected",
+                label: "Room locked by another phone",
+                error: "Another phone is currently active in this room.",
+              });
+            } else if (msg.error === "invalid_signature" || msg.error === "stale_timestamp") {
+              this.onStatus({
+                mode: "disconnected",
+                label: "Auth rejected",
+                error: "Security signature rejected. Re-scan Desktop QR.",
+              });
+            }
           }
         } catch {
           // ignore
@@ -158,7 +303,7 @@ export class RemoteTransport {
         this.lanConnected = false;
         this.ws = null;
         if (this.config.room) {
-          this.onStatus({ mode: "cloud", label: "Cloud Sync" });
+          this.onStatus({ mode: "cloud", label: "Cloud E2EE" });
         } else {
           this.onStatus({ mode: "disconnected", label: "Disconnected" });
         }
@@ -174,22 +319,44 @@ export class RemoteTransport {
       const es = new EventSource(streamUrl);
       this.eventSource = es;
 
-      const handleEvent = (ev: MessageEvent) => {
+      const applyCloudEvent = async (isPatch: boolean, ev: MessageEvent) => {
         if (!ev.data || ev.data === "null") return;
         try {
           const parsed = JSON.parse(ev.data);
+          const relPath = typeof parsed.path === "string" ? parsed.path : "/";
           const data = parsed.data !== undefined ? parsed.data : parsed;
-          if (data && typeof data === "object" && !this.lanConnected) {
-            this.onState(data);
-            this.onStatus({ mode: "cloud", label: "Cloud Sync" });
+
+          if (relPath === "/" || relPath === "") {
+            if (data && typeof data === "object") {
+              this.cloudState = isPatch ? { ...this.cloudState, ...data } : { ...data };
+            }
+          } else {
+            const parts = relPath.split("/").filter(Boolean);
+            if (parts.length === 1) {
+              if (data === null) {
+                delete this.cloudState[parts[0]];
+              } else if (isPatch && typeof data === "object" && typeof this.cloudState[parts[0]] === "object") {
+                this.cloudState[parts[0]] = { ...this.cloudState[parts[0]], ...data };
+              } else {
+                this.cloudState[parts[0]] = data;
+              }
+            }
+          }
+
+          if (!this.lanConnected && Object.keys(this.cloudState).length > 0) {
+            const decoded = await this.decodeIncomingState(this.cloudState);
+            if (decoded) {
+              this.onState(decoded);
+              this.onStatus({ mode: "cloud", label: "Cloud E2EE" });
+            }
           }
         } catch {
           // ignore
         }
       };
 
-      es.addEventListener("put", handleEvent);
-      es.addEventListener("patch", handleEvent);
+      es.addEventListener("put", (ev) => { applyCloudEvent(false, ev as MessageEvent); });
+      es.addEventListener("patch", (ev) => { applyCloudEvent(true, ev as MessageEvent); });
     } catch {
       // ignore SSE fallback failure
     }
@@ -214,13 +381,27 @@ export class RemoteTransport {
   }
 
   async sendCommand(cmd: string, extra: Record<string, unknown> = {}): Promise<void> {
+    if (!this.config.pairingKey) {
+      throw new Error("Missing E2EE pairing key. Re-scan Desktop QR.");
+    }
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    const ts = Date.now();
+    const sessionId = typeof extra.sessionId === "string" ? extra.sessionId : "";
+    const sig = await signHmac(
+      this.config.pairingKey,
+      `v1|${id}|${cmd}|${ts}|${this.config.deviceId}|${sessionId}|${stableSerialize(
+        extra.value ?? null
+      )}`
+    );
+
     const payload = {
-      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id,
       cmd,
-      ts: Date.now(),
+      ts,
       deviceId: this.config.deviceId,
       token: this.config.token || undefined,
       room: this.config.room || undefined,
+      sig,
       ...extra,
     };
 
@@ -243,7 +424,16 @@ export class RemoteTransport {
     if (!this.config.lanUrl) {
       throw new Error("Connect on same Wi-Fi (LAN) to upload files up to 50 MB");
     }
-    const url = `${this.config.lanUrl}/api/drop/upload`;
+    if (!this.config.pairingKey) {
+      throw new Error("Missing E2EE pairing key");
+    }
+    const pathname = "/api/drop/upload";
+    const ts = Date.now();
+    const sig = await signHmac(
+      this.config.pairingKey,
+      `http-v1|POST|${pathname}|${this.config.deviceId}|${ts}`
+    );
+    const url = `${this.config.lanUrl}${pathname}`;
     onProgress?.(20);
     const res = await fetch(url, {
       method: "POST",
@@ -251,6 +441,8 @@ export class RemoteTransport {
         "X-Room-Code": this.config.room,
         "X-Device-Id": this.config.deviceId,
         "X-Device-Token": this.config.token,
+        "X-Request-Ts": String(ts),
+        "X-Request-Sig": sig,
         "X-File-Name": encodeURIComponent(file.name),
       },
       body: file,
@@ -263,16 +455,38 @@ export class RemoteTransport {
     return res.json();
   }
 
-  getDropDownloadUrl(itemId: string): string {
-    return `${this.config.lanUrl}/api/drop/download/${encodeURIComponent(itemId)}?room=${encodeURIComponent(
-      this.config.room
-    )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(this.config.token)}`;
-  }
+  async downloadSignedPath(pathname: string, filename: string, fallbackDataUrl?: string): Promise<void> {
+    let blobUrl = "";
+    try {
+      if (this.config.lanUrl && this.config.pairingKey) {
+        const ts = Date.now();
+        const sig = await signHmac(
+          this.config.pairingKey,
+          `http-v1|GET|${pathname}|${this.config.deviceId}|${ts}`
+        );
+        const url = `${this.config.lanUrl}${pathname}?room=${encodeURIComponent(
+          this.config.room
+        )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(
+          this.config.token
+        )}&ts=${ts}&sig=${sig}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const blob = await res.blob();
+          blobUrl = URL.createObjectURL(blob);
+        }
+      }
+    } catch {
+      // fall through to fallbackDataUrl if LAN fetch unreachable from HTTPS page
+    }
 
-  getScreenshotDownloadUrl(): string {
-    if (!this.config.lanUrl) return "";
-    return `${this.config.lanUrl}/api/screenshot/latest?room=${encodeURIComponent(
-      this.config.room
-    )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(this.config.token)}`;
+    const href = blobUrl || fallbackDataUrl;
+    if (!href) return;
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (blobUrl) setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
   }
 }

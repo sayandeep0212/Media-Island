@@ -81,9 +81,19 @@ pub struct ActivityStateDto {
     pub is_fullscreen: bool,
 }
 
-static PREV_CPU: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
-static PREV_NET: Mutex<Option<(u64, u64, Instant)>> = Mutex::new(None);
+static PREV_CPU: Mutex<Option<(u64, u64, u64, Instant, f32)>> = Mutex::new(None);
+static PREV_NET: Mutex<Option<(u64, u64, Instant, u64, u64)>> = Mutex::new(None);
+static WLAN_SSID_CACHE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 static BRIGHTNESS_CACHE: Mutex<Option<(i32, Instant)>> = Mutex::new(None);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLocationDto {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub city: String,
+    pub country: String,
+}
 
 fn filetime_to_u64(ft: FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
@@ -106,19 +116,21 @@ pub fn get_cpu_usage_pct() -> f32 {
         };
 
         let mut prev = PREV_CPU.lock().unwrap();
-        if prev.is_none() {
-            if let Some(first) = read_times() {
-                *prev = Some(first);
-                drop(prev);
-                std::thread::sleep(Duration::from_millis(90));
-                prev = PREV_CPU.lock().unwrap();
+        if let Some((_, _, _, at, last_pct)) = *prev {
+            if at.elapsed() < Duration::from_millis(800) {
+                return last_pct;
             }
+        } else if let Some(first) = read_times() {
+            *prev = Some((first.0, first.1, first.2, Instant::now(), 0.0));
+            drop(prev);
+            std::thread::sleep(Duration::from_millis(90));
+            prev = PREV_CPU.lock().unwrap();
         }
 
         let Some((i, k, u)) = read_times() else {
             return 0.0;
         };
-        let pct = if let Some((pi, pk, pu)) = *prev {
+        let pct = if let Some((pi, pk, pu, _, _)) = *prev {
             let di = i.saturating_sub(pi);
             let dk = k.saturating_sub(pk);
             let du = u.saturating_sub(pu);
@@ -132,8 +144,9 @@ pub fn get_cpu_usage_pct() -> f32 {
         } else {
             0.0
         };
-        *prev = Some((i, k, u));
-        (pct * 10.0).round() / 10.0
+        let rounded = (pct * 10.0).round() / 10.0;
+        *prev = Some((i, k, u, Instant::now(), rounded));
+        rounded
     }
 }
 
@@ -261,6 +274,21 @@ fn get_disk_usage() -> (f32, f32, f32) {
     (0.0, 0.0, 0.0)
 }
 
+fn get_wifi_ssid_cached() -> String {
+    if let Ok(guard) = WLAN_SSID_CACHE.lock() {
+        if let Some((ref cached, at)) = *guard {
+            if at.elapsed() < Duration::from_secs(6) {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = get_wifi_ssid();
+    if let Ok(mut guard) = WLAN_SSID_CACHE.lock() {
+        *guard = Some((fresh.clone(), Instant::now()));
+    }
+    fresh
+}
+
 fn get_wifi_ssid() -> String {
     unsafe {
         let mut neg_ver = 0u32;
@@ -328,7 +356,7 @@ fn is_virtual_adapter(desc: &str, alias: &str) -> bool {
 }
 
 fn get_network_stats() -> (u64, u64, u64, String, String) {
-    let ssid = get_wifi_ssid();
+    let ssid = get_wifi_ssid_cached();
     let mut rx_total = 0u64;
     let mut tx_total = 0u64;
     let mut wifi_link_mbps = 0u64;
@@ -385,16 +413,21 @@ fn get_network_stats() -> (u64, u64, u64, String, String) {
     };
 
     let mut prev = PREV_NET.lock().unwrap();
-    let (down_bps, up_bps) = if let Some((prx, ptx, pat)) = *prev {
-        let secs = pat.elapsed().as_secs_f64().max(0.2);
-        (
-            ((sample_rx.saturating_sub(prx)) as f64 / secs) as u64,
-            ((sample_tx.saturating_sub(ptx)) as f64 / secs) as u64,
-        )
+    let (down_bps, up_bps) = if let Some((prx, ptx, pat, last_down, last_up)) = *prev {
+        let elapsed = pat.elapsed();
+        if elapsed < Duration::from_millis(800) {
+            (last_down, last_up)
+        } else {
+            let secs = elapsed.as_secs_f64().max(0.8);
+            let down = ((sample_rx.saturating_sub(prx)) as f64 / secs) as u64;
+            let up = ((sample_tx.saturating_sub(ptx)) as f64 / secs) as u64;
+            *prev = Some((sample_rx, sample_tx, Instant::now(), down, up));
+            (down, up)
+        }
     } else {
+        *prev = Some((sample_rx, sample_tx, Instant::now(), 0, 0));
         (0, 0)
     };
-    *prev = Some((sample_rx, sample_tx, Instant::now()));
 
     (down_bps, up_bps, link_mbps, net_type, ssid)
 }
@@ -707,4 +740,56 @@ pub fn launch_target(target: &str) -> bool {
         );
         (res.0 as isize) > 32
     }
+}
+
+pub fn get_device_location() -> Option<DeviceLocationDto> {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+    use windows::Foundation::TimeSpan;
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
+
+    let status = Geolocator::RequestAccessAsync().ok()?.get().ok()?;
+    if status != GeolocationAccessStatus::Allowed {
+        return None;
+    }
+
+    let locator = Geolocator::new().ok()?;
+    let max_age = TimeSpan {
+        Duration: 10 * 60 * 10_000_000, // 10 min in 100ns ticks
+    };
+    let timeout = TimeSpan {
+        Duration: 3 * 10_000_000, // 3s timeout
+    };
+    let pos = locator
+        .GetGeopositionAsyncWithAgeAndTimeout(max_age, timeout)
+        .ok()?
+        .get()
+        .ok()?;
+    let coord = pos.Coordinate().ok()?;
+    let point = coord.Point().ok()?;
+    let basic = point.Position().ok()?;
+    if !basic.Latitude.is_finite() || !basic.Longitude.is_finite() {
+        return None;
+    }
+
+    let mut city = String::new();
+    let mut country = String::new();
+    if let Ok(civic) = pos.CivicAddress() {
+        if let Ok(c) = civic.City() {
+            city = c.to_string();
+        }
+        if let Ok(co) = civic.Country() {
+            country = co.to_string();
+        }
+    }
+
+    Some(DeviceLocationDto {
+        latitude: basic.Latitude,
+        longitude: basic.Longitude,
+        city,
+        country,
+    })
 }

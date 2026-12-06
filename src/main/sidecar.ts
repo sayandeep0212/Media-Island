@@ -21,6 +21,13 @@ export interface ActivityState {
   isFullscreen: boolean;
 }
 
+export interface DeviceLocation {
+  latitude: number;
+  longitude: number;
+  city: string;
+  country: string;
+}
+
 export interface ClipboardEventPayload {
   kind: "text" | "link" | "files" | "image";
   text?: string;
@@ -284,18 +291,23 @@ export class SidecarSupervisor extends EventEmitter {
   }
 
   async setVolume(level: number): Promise<boolean> {
-    const res = await this.request<{ ok?: boolean }>({ type: "set_volume", level });
-    return Boolean(res.ok);
+    const res = await this.request<{ ok?: boolean; value?: number }>({ type: "set_volume", level });
+    return typeof res.value === "number" || Boolean(res.ok);
   }
 
   async setMute(muted: boolean): Promise<boolean> {
-    const res = await this.request<{ ok?: boolean }>({ type: "set_mute", muted });
-    return Boolean(res.ok);
+    const res = await this.request<{ ok?: boolean; value?: boolean }>({ type: "set_mute", muted });
+    return typeof res.value === "boolean" || Boolean(res.ok);
   }
 
   async setBrightness(level: number): Promise<boolean> {
-    const res = await this.request<{ ok?: boolean }>({ type: "set_brightness", level });
-    return Boolean(res.ok);
+    const res = await this.request<{ ok?: boolean; value?: number }>({ type: "set_brightness", level });
+    return typeof res.value === "number" || Boolean(res.ok);
+  }
+
+  async getDeviceLocation(): Promise<DeviceLocation | null> {
+    const res = await this.request<{ data?: DeviceLocation | null }>({ type: "get_device_location" }, 5000);
+    return res.data ?? null;
   }
 
   async listAudioDevices(): Promise<AudioDevice[]> {

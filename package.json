@@ -11,7 +11,7 @@
     "build:sidecar": "cargo build --release --manifest-path native/media-island-core/Cargo.toml && node -e \"require('fs').copyFileSync('native/media-island-core/target/release/media-island-core.exe', 'app/bin/media-island-core.exe')\"",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build --config vite.renderer.config.ts",
-    "build:mobile": "vite build --config vite.mobile.config.ts && node scripts/sync-mobile.js",
+    "build:mobile": "node -e \"require('fs').rmSync('mobile/assets',{recursive:true,force:true})\" && vite build --config vite.mobile.config.ts && node scripts/sync-mobile.js",
     "build": "npm run build:main && npm run build:renderer && npm run build:mobile",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "test": "vitest run",

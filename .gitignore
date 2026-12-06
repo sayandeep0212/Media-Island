@@ -14,6 +14,7 @@ app/dist/
 app/release/
 app/builder-debug.yml
 *.zip
+*.mp4
 
 # Environment variables & secrets (NEVER COMMIT)
 .env

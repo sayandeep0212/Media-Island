@@ -27,6 +27,8 @@ body,
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: contain;
 }
 
 .mobile-app {
@@ -111,6 +113,7 @@ select.m-input option {
 }
 
 .m-nav-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -120,9 +123,10 @@ select.m-input option {
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 500;
-  padding: 4px;
+  padding: 6px 4px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: transform 110ms ease, color 110ms ease;
+  transition: transform 110ms ease, color 140ms ease;
 }
 
 .m-nav-btn:active {

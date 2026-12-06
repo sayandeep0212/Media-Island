@@ -409,18 +409,19 @@ async function executeAssistantAction(act: AiActionDirective): Promise<string> {
     case "system_control": {
       const a = String(act.action || "").toLowerCase();
       if (a === "set_volume" && typeof act.value === "number") {
-        await sidecar.setVolume(Math.max(0, Math.min(100, act.value)));
-        refreshSystemStatus();
-        return `Volume ${act.value}%`;
+        const clamped = Math.max(0, Math.min(100, Math.round(act.value)));
+        await sidecar.setVolume(clamped);
+        applyLocalVolumeUpdate(clamped);
+        return `Volume ${clamped}%`;
       }
       if (a === "mute") {
         await sidecar.setMute(true);
-        refreshSystemStatus();
+        applyLocalMuteUpdate(true);
         return "Muted audio";
       }
       if (a === "unmute") {
         await sidecar.setMute(false);
-        refreshSystemStatus();
+        applyLocalMuteUpdate(false);
         return "Unmuted audio";
       }
       if (a === "lock" || a === "sleep" || a === "restart" || a === "shutdown") {
@@ -485,10 +486,30 @@ async function executeAssistantAction(act: AiActionDirective): Promise<string> {
   }
 }
 
-function pushRemoteSync(): void {
+function pushRemoteSync(immediate = false): void {
   const fullState = buildFullSyncState();
   lanServer?.broadcastState(fullState);
-  firebaseSync?.pushState(fullState as any);
+  firebaseSync?.pushState(fullState as any, immediate);
+}
+
+function applyLocalVolumeUpdate(level: number): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(level)));
+  latestSystemStatus = { ...latestSystemStatus, volume: clamped };
+  broadcastRenderer("system:status", latestSystemStatus);
+  pushRemoteSync(false);
+}
+
+function applyLocalMuteUpdate(muted: boolean): void {
+  latestSystemStatus = { ...latestSystemStatus, muted };
+  broadcastRenderer("system:status", latestSystemStatus);
+  pushRemoteSync(false);
+}
+
+function applyLocalBrightnessUpdate(level: number): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(level)));
+  latestSystemStatus = { ...latestSystemStatus, brightness: clamped };
+  broadcastRenderer("system:status", latestSystemStatus);
+  pushRemoteSync(false);
 }
 
 async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
@@ -555,18 +576,22 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
       broadcastRenderer("settings:changed", updated);
       break;
     }
-    case "setVolume":
-      await sidecar.setVolume(Math.max(0, Math.min(100, cmd.value)));
-      refreshSystemStatus();
-      break;
+    case "setVolume": {
+      const vol = Math.max(0, Math.min(100, Math.round(cmd.value)));
+      await sidecar.setVolume(vol);
+      applyLocalVolumeUpdate(vol);
+      return;
+    }
     case "setMute":
       await sidecar.setMute(cmd.value);
-      refreshSystemStatus();
-      break;
-    case "setBrightness":
-      await sidecar.setBrightness(Math.max(0, Math.min(100, cmd.value)));
-      refreshSystemStatus();
-      break;
+      applyLocalMuteUpdate(cmd.value);
+      return;
+    case "setBrightness": {
+      const b = Math.max(0, Math.min(100, Math.round(cmd.value)));
+      await sidecar.setBrightness(b);
+      applyLocalBrightnessUpdate(b);
+      return;
+    }
     case "setAudioDevice":
       await sidecar.setAudioDevice(cmd.value);
       refreshAudioDevices();
@@ -623,11 +648,11 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
       timersStore.performAction(cmd.value);
       break;
   }
-  pushRemoteSync();
+  pushRemoteSync(true);
 }
 
 function createNotchWindow(): void {
-  const initial = getAnchoredNotchBounds(260, 44);
+  const initial = getAnchoredNotchBounds(248, 42);
   win = new BrowserWindow({
     width: initial.width,
     height: initial.height,
@@ -821,7 +846,7 @@ function rebuildTrayMenu(): void {
       label: "Snap to Top-Center",
       click: () => {
         settingsStore.update({ customPosition: null });
-        resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+        resizeNotchWindow(currentMode === "expanded" ? 696 : 248, currentMode === "expanded" ? 432 : 42);
       },
     },
     { type: "separator" },
@@ -865,6 +890,7 @@ async function refreshAudioDevices(): Promise<void> {
   }
 }
 
+let dragSaveTimer: NodeJS.Timeout | null = null;
 let shrinkBoundsTimer: NodeJS.Timeout | null = null;
 let hoverExitWatcher: NodeJS.Timeout | null = null;
 let hoverOutsideTicks = 0;
@@ -930,13 +956,13 @@ function registerIpcHandlers(): void {
       }
       if (prevMode === "expanded" && payload.mode !== "expanded") {
         stopHoverExitWatcher();
-        // Fast spring settle before snapping window bounds shut
+        // Let the renderer's spring settle cleanly before snapping HWND bounds shut
         shrinkBoundsTimer = setTimeout(() => {
           shrinkBoundsTimer = null;
           if (!isFullscreenAutoHidden && !isIslandHiddenByUser && currentMode !== "expanded") {
             resizeNotchWindow(payload.width, payload.height);
           }
-        }, 125);
+        }, 165);
       } else {
         resizeNotchWindow(payload.width, payload.height);
       }
@@ -965,12 +991,17 @@ function registerIpcHandlers(): void {
       Math.min(display.workArea.y + display.workArea.height - 48, Math.round(b.y + delta.dy))
     );
     win.setPosition(nextX, nextY, false);
-    settingsStore.update({ customPosition: { x: nextX, y: nextY }, monitorId: display.id });
+    if (dragSaveTimer) clearTimeout(dragSaveTimer);
+    const monitorId = display.id;
+    dragSaveTimer = setTimeout(() => {
+      dragSaveTimer = null;
+      settingsStore.update({ customPosition: { x: nextX, y: nextY }, monitorId });
+    }, 220);
   });
 
   ipcMain.handle("shell:snap-top-center", () => {
     settingsStore.update({ customPosition: null });
-    resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+    resizeNotchWindow(currentMode === "expanded" ? 696 : 248, currentMode === "expanded" ? 432 : 42);
     return settingsStore.get();
   });
 
@@ -1030,7 +1061,7 @@ function registerIpcHandlers(): void {
     if (patch.shortcuts || patch.enabledModules) registerShortcuts();
     if (patch.glow) syncGlowWindow();
     if (patch.monitorId !== undefined || patch.customPosition !== undefined) {
-      resizeNotchWindow(currentMode === "expanded" ? 680 : 260, currentMode === "expanded" ? 410 : 44);
+      resizeNotchWindow(currentMode === "expanded" ? 696 : 248, currentMode === "expanded" ? 432 : 42);
     }
     if (patch.clipboardEnabled !== undefined) {
       sidecar.setClipboardWatch(updated.clipboardEnabled);
@@ -1043,6 +1074,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("settings:rotate-room", async () => {
+    security.releaseActive();
     const updated = settingsStore.rotateRoomCode();
     await firebaseSync.connect(updated.firebaseConfig, updated.roomCode);
     broadcastRenderer("settings:changed", updated);
@@ -1060,7 +1092,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle("settings:pairing-info", async () => {
     const s = settingsStore.get();
     const lanUrl = lanServer.getLanUrl();
-    const qrPayloadUrl = `${GLOBAL_WEB_URL}/?room=${encodeURIComponent(s.roomCode)}&lan=${encodeURIComponent(lanUrl)}`;
+    const qrPayloadUrl = `${GLOBAL_WEB_URL}/?room=${encodeURIComponent(
+      s.roomCode
+    )}&lan=${encodeURIComponent(lanUrl)}#k=${encodeURIComponent(s.pairingSecret)}`;
     const qrDataUrl = await QRCode.toDataURL(qrPayloadUrl, {
       margin: 1,
       width: 220,
@@ -1068,6 +1102,7 @@ function registerIpcHandlers(): void {
     });
     return {
       roomCode: s.roomCode,
+      pairingKey: s.pairingSecret,
       lanUrl,
       webUrl: GLOBAL_WEB_URL,
       qrPayloadUrl,
@@ -1135,18 +1170,20 @@ function registerIpcHandlers(): void {
   // System
   ipcMain.handle("system:status", () => latestSystemStatus);
   ipcMain.handle("system:set-volume", async (_ev, level: number) => {
-    const ok = await sidecar.setVolume(level);
-    await refreshSystemStatus();
+    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    const ok = await sidecar.setVolume(clamped);
+    applyLocalVolumeUpdate(clamped);
     return ok;
   });
   ipcMain.handle("system:set-mute", async (_ev, muted: boolean) => {
     const ok = await sidecar.setMute(muted);
-    await refreshSystemStatus();
+    applyLocalMuteUpdate(muted);
     return ok;
   });
   ipcMain.handle("system:set-brightness", async (_ev, level: number) => {
-    const ok = await sidecar.setBrightness(level);
-    await refreshSystemStatus();
+    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    const ok = await sidecar.setBrightness(clamped);
+    applyLocalBrightnessUpdate(clamped);
     return ok;
   });
   ipcMain.handle("system:audio-devices", () => sidecar.listAudioDevices());
@@ -1308,7 +1345,12 @@ app.whenReady().then(async () => {
   clipboardStore = new ClipboardStore(userData, settingsStore, safeStorage);
   notesStore = new NotesStore(userData);
   shelfStore = new ShelfStore(userData);
-  weatherService = new WeatherService(userData, settingsStore);
+  weatherService = new WeatherService(
+    userData,
+    settingsStore,
+    () => sidecar.getDeviceLocation(),
+    (updated) => broadcastRenderer("settings:changed", updated)
+  );
   screenTimeStore = new ScreenTimeStore(userData, sidecar, settingsStore);
   aiUsageService = new AiUsageService(settingsStore);
   aiAssistant = new AiAssistantService(settingsStore, executeAssistantAction, userData);
@@ -1322,7 +1364,8 @@ app.whenReady().then(async () => {
   });
   setTimeout(() => {
     aiAssistant.refreshQuotaStatus().catch(() => {});
-  }, 2500);
+    weatherService.getWeather(false).catch(() => {});
+  }, 1800);
   dropStore = new DropStore(app.getPath("downloads"));
   linksStore = new LinksStore(userData);
   currencyService = new CurrencyService(userData);

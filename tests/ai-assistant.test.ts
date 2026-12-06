@@ -153,4 +153,34 @@ describe("AI Assistant quota failover, model fallback & quota percentage", () =>
 
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("handles Firebase RTDB null-stripped quota objects without throwing", () => {
+    const now = 1_700_000_000_000;
+    // Simulate Firebase RTDB removing null/undefined keys on Gemini quota
+    const rtdbStrippedGemini: any = {
+      provider: "gemini",
+      configured: true,
+      status: "ready",
+      activeModel: "gemini-3-flash-preview",
+      requestsUsedToday: 2,
+      tokensUsedToday: 120,
+      cooldownUntil: 0,
+      lastUpdatedAt: now,
+    };
+    const view = computeQuotaView(rtdbStrippedGemini, "Gemini", now);
+    expect(view.configured).toBe(true);
+    expect(view.reqText).toBe("2 reqs today");
+    expect(view.tokText).toBe("120 tok today");
+    expect(view.resetText).toBe("Awaiting request");
+
+    const rtdbEmptyGroq: any = {
+      provider: "groq",
+      configured: true,
+      status: "ready",
+    };
+    const groqView = computeQuotaView(rtdbEmptyGroq, "Groq", now);
+    expect(groqView.configured).toBe(true);
+    expect(groqView.reqText).toBe("0 reqs today");
+    expect(groqView.tokText).toBe("");
+  });
 });

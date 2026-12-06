@@ -6,8 +6,8 @@ import { WebSocketServer, WebSocket } from "ws";
 import { RemoteCommandSchema, type RemoteCommand } from "../shared/protocol";
 import type { AppLogger } from "./logger";
 import type { MediaCoordinator } from "./media/coordinator";
-import type { DropStore, MAX_DROP_BYTES } from "./modules/drop-store";
-import type { SecurityManager } from "./security";
+import type { DropStore } from "./modules/drop-store";
+import { encryptStateEnvelope, type SecurityManager } from "./security";
 import type { SettingsStore } from "./settings";
 
 const WS_PORT = 47890;
@@ -29,7 +29,7 @@ export function getLanAddress(): string {
 
     for (const entry of entries) {
       if (entry.family === "IPv4" && !entry.internal) {
-        if (entry.address.startsWith("192.168.56.")) continue; // VirtualBox default host-only
+        if (entry.address.startsWith("192.168.56.")) continue;
         const priority = isVirtual ? 0 : isWifi ? 3 : 2;
         candidates.push({ name, address: entry.address, priority });
       }
@@ -56,6 +56,7 @@ export class LanServer {
   private httpServer: http.Server | null = null;
   private wss: WebSocketServer | null = null;
   private wsClients = new Set<WebSocket>();
+  private authenticatedClients = new Map<WebSocket, { deviceId: string; room: string }>();
   private extensionClients = new Set<WebSocket>();
   private lastBroadcastJson = "";
 
@@ -67,6 +68,25 @@ export class LanServer {
 
   getLanUrl(): string {
     return `http://${getLanAddress()}:${WS_PORT}`;
+  }
+
+  private getAllowedOrigins(): Set<string> {
+    return new Set([
+      "https://media-island.web.app",
+      "https://media-island.firebaseapp.com",
+      `http://localhost:${WS_PORT}`,
+      `http://127.0.0.1:${WS_PORT}`,
+      this.getLanUrl(),
+    ]);
+  }
+
+  private sendEncryptedState(ws: WebSocket): void {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const envelope = encryptStateEnvelope(
+      this.deps.security.getPairingSecret(),
+      this.deps.getFullSyncState()
+    );
+    ws.send(JSON.stringify({ type: "state", ...envelope }));
   }
 
   start(): void {
@@ -86,22 +106,28 @@ export class LanServer {
 
     this.wss = new WebSocketServer({ server: this.httpServer });
     this.wss.on("connection", (ws, req) => {
+      const origin = String(req.headers.origin || "").trim();
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
       const isExt = url.searchParams.get("client") === "extension";
 
       if (isExt) {
+        if (origin && !origin.startsWith("chrome-extension://")) {
+          ws.close();
+          return;
+        }
         this.extensionClients.add(ws);
         ws.on("message", (raw) => this.handleExtensionMessage(raw.toString()));
         ws.on("close", () => this.extensionClients.delete(ws));
         return;
       }
 
+      if (origin && !this.getAllowedOrigins().has(origin)) {
+        ws.close();
+        return;
+      }
+
       this.wsClients.add(ws);
-      const helloPayload = JSON.stringify({
-        type: "state",
-        ...this.deps.getFullSyncState(),
-      });
-      ws.send(helloPayload);
+      // Do NOT send sensitive state until client proves pairing key & room ownership
 
       ws.on("message", (raw) => {
         try {
@@ -110,27 +136,53 @@ export class LanServer {
             this.deps.mediaCoordinator.ingestExtensionState(msg as any);
             return;
           }
+
           if (msg.type === "pair" && typeof msg.deviceId === "string" && typeof msg.room === "string") {
-            const pairRes = this.deps.security.pairDevice(
+            const ts = typeof msg.ts === "number" ? msg.ts : undefined;
+            const sig = typeof msg.sig === "string" ? msg.sig : undefined;
+            const pairRes = this.deps.security.verifySignedPair(
               msg.deviceId,
               String(msg.label || "Phone"),
-              msg.room
+              msg.room,
+              ts,
+              sig
             );
             ws.send(JSON.stringify({ type: "pair_result", ...pairRes }));
+            if (pairRes.ok) {
+              this.authenticatedClients.set(ws, { deviceId: msg.deviceId, room: msg.room });
+              this.sendEncryptedState(ws);
+            }
             return;
           }
+
+          if (msg.type === "auth" && typeof msg.deviceId === "string" && typeof msg.room === "string") {
+            const ts = typeof msg.ts === "number" ? msg.ts : 0;
+            const sig = typeof msg.sig === "string" ? msg.sig : "";
+            const pairVerify = this.deps.security.verifySignedPair(
+              msg.deviceId,
+              String(msg.label || "Phone"),
+              msg.room,
+              ts,
+              sig
+            );
+            if (!pairVerify.ok) {
+              ws.send(JSON.stringify({ type: "error", error: pairVerify.error }));
+              return;
+            }
+            this.authenticatedClients.set(ws, { deviceId: msg.deviceId, room: msg.room });
+            ws.send(JSON.stringify({ type: "pair_result", ...pairVerify }));
+            this.sendEncryptedState(ws);
+            return;
+          }
+
           const parsed = RemoteCommandSchema.safeParse(msg);
           if (!parsed.success) {
             ws.send(JSON.stringify({ type: "error", error: "Invalid command schema" }));
             return;
           }
           const cmd = parsed.data;
-          const room = typeof msg.room === "string" ? msg.room : this.deps.settingsStore.get().roomCode;
-          const auth = this.deps.security.verifyDevice(
-            cmd.deviceId || "lan-client",
-            cmd.token,
-            room
-          );
+          const room = typeof msg.room === "string" ? msg.room.trim() : "";
+          const auth = this.deps.security.verifySignedCommand(cmd, room);
           if (!auth.ok) {
             ws.send(JSON.stringify({ type: "error", error: auth.reason || "unauthorized" }));
             return;
@@ -139,13 +191,20 @@ export class LanServer {
             ws.send(JSON.stringify({ type: "error", error: "rate_limited" }));
             return;
           }
+          if (!this.authenticatedClients.has(ws) && cmd.deviceId) {
+            this.authenticatedClients.set(ws, { deviceId: cmd.deviceId, room });
+            this.sendEncryptedState(ws);
+          }
           this.deps.onRemoteCommand(cmd);
         } catch {
           // ignore malformed WS frames
         }
       });
 
-      ws.on("close", () => this.wsClients.delete(ws));
+      ws.on("close", () => {
+        this.wsClients.delete(ws);
+        this.authenticatedClients.delete(ws);
+      });
     });
 
     this.httpServer.on("error", (err) => {
@@ -166,6 +225,7 @@ export class LanServer {
       }
     }
     this.wsClients.clear();
+    this.authenticatedClients.clear();
     this.extensionClients.clear();
     if (this.wss) {
       this.wss.close();
@@ -178,11 +238,14 @@ export class LanServer {
   }
 
   broadcastState(state: Record<string, unknown>): void {
-    if (this.wsClients.size === 0) return;
-    const payload = JSON.stringify({ type: "state", ...state });
-    if (payload === this.lastBroadcastJson) return;
-    this.lastBroadcastJson = payload;
-    for (const ws of this.wsClients) {
+    if (this.authenticatedClients.size === 0) return;
+    const serialized = JSON.stringify(state);
+    if (serialized === this.lastBroadcastJson) return;
+    this.lastBroadcastJson = serialized;
+
+    const envelope = encryptStateEnvelope(this.deps.security.getPairingSecret(), state);
+    const payload = JSON.stringify({ type: "state", ...envelope });
+    for (const ws of this.authenticatedClients.keys()) {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(payload);
       }
@@ -190,9 +253,9 @@ export class LanServer {
   }
 
   broadcastFft(bands: number[]): void {
-    if (this.wsClients.size === 0) return;
+    if (this.authenticatedClients.size === 0) return;
     const payload = JSON.stringify({ type: "fft", bands });
-    for (const ws of this.wsClients) {
+    for (const ws of this.authenticatedClients.keys()) {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(payload);
       }
@@ -216,15 +279,22 @@ export class LanServer {
   }
 
   private async handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const origin = String(req.headers.origin || "").trim();
+    if (origin && this.getAllowedOrigins().has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, X-Room-Code, X-Device-Id, X-Device-Token, X-File-Name"
+      "Content-Type, X-Room-Code, X-Device-Id, X-Device-Token, X-File-Name, X-Request-Ts, X-Request-Sig"
     );
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
 
     if (req.method === "OPTIONS") {
-      res.writeHead(204);
+      res.writeHead(origin && !this.getAllowedOrigins().has(origin) ? 403 : 204);
       res.end();
       return;
     }
@@ -233,19 +303,21 @@ export class LanServer {
     const pathname = decodeURIComponent(reqUrl.pathname);
 
     if (pathname === "/api/health" && req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, lanUrl: this.getLanUrl() }));
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: true, e2e: true, lanUrl: this.getLanUrl() }));
       return;
     }
 
     if (pathname === "/api/pair" && req.method === "POST") {
       const body = await readBodyJson(req, 16_384);
-      const out = this.deps.security.pairDevice(
+      const out = this.deps.security.verifySignedPair(
         String(body.deviceId || ""),
         String(body.label || "Phone"),
-        String(body.room || "")
+        String(body.room || ""),
+        typeof body.ts === "number" ? body.ts : undefined,
+        typeof body.sig === "string" ? body.sig : undefined
       );
-      res.writeHead(out.ok ? 200 : 403, { "Content-Type": "application/json" });
+      res.writeHead(out.ok ? 200 : 403, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(out));
       return;
     }
@@ -254,9 +326,11 @@ export class LanServer {
     if (pathname.startsWith("/api/drop/download/") && req.method === "GET") {
       const itemId = pathname.slice("/api/drop/download/".length);
       const room = reqUrl.searchParams.get("room") || String(req.headers["x-room-code"] || "");
-      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "lan-phone");
+      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "");
       const token = reqUrl.searchParams.get("token") || String(req.headers["x-device-token"] || "");
-      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      const ts = Number(reqUrl.searchParams.get("ts") || req.headers["x-request-ts"] || 0);
+      const sig = reqUrl.searchParams.get("sig") || String(req.headers["x-request-sig"] || "");
+      const auth = this.deps.security.verifySignedHttpRequest("GET", pathname, room, deviceId, token, ts, sig);
       if (!auth.ok) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: auth.reason }));
@@ -272,6 +346,7 @@ export class LanServer {
         "Content-Type": item.mimeType,
         "Content-Length": item.sizeBytes,
         "Content-Disposition": `attachment; filename="${encodeURIComponent(item.fileName)}"`,
+        "Cache-Control": "no-store",
       });
       fs.createReadStream(item.localPath).pipe(res);
       this.deps.dropStore.markDownloaded(item.id);
@@ -281,9 +356,11 @@ export class LanServer {
     // Drop upload Phone -> PC (raw binary body with X-File-Name)
     if (pathname === "/api/drop/upload" && req.method === "POST") {
       const room = String(req.headers["x-room-code"] || reqUrl.searchParams.get("room") || "");
-      const deviceId = String(req.headers["x-device-id"] || reqUrl.searchParams.get("deviceId") || "lan-phone");
+      const deviceId = String(req.headers["x-device-id"] || reqUrl.searchParams.get("deviceId") || "");
       const token = String(req.headers["x-device-token"] || reqUrl.searchParams.get("token") || "");
-      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      const ts = Number(req.headers["x-request-ts"] || reqUrl.searchParams.get("ts") || 0);
+      const sig = String(req.headers["x-request-sig"] || reqUrl.searchParams.get("sig") || "");
+      const auth = this.deps.security.verifySignedHttpRequest("POST", pathname, room, deviceId, token, ts, sig);
       if (!auth.ok) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: auth.reason }));
@@ -292,16 +369,18 @@ export class LanServer {
       const fileName = decodeURIComponent(String(req.headers["x-file-name"] || "phone-file.bin"));
       const buf = await readBodyBuffer(req, 50 * 1024 * 1024);
       const item = this.deps.dropStore.saveUploadFromPhone(fileName, buf);
-      res.writeHead(200, { "Content-Type": "application/json" });
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ ok: true, item }));
       return;
     }
 
     if (pathname === "/api/screenshot/latest" && req.method === "GET") {
       const room = reqUrl.searchParams.get("room") || String(req.headers["x-room-code"] || "");
-      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "lan-phone");
+      const deviceId = reqUrl.searchParams.get("deviceId") || String(req.headers["x-device-id"] || "");
       const token = reqUrl.searchParams.get("token") || String(req.headers["x-device-token"] || "");
-      const auth = this.deps.security.verifyDevice(deviceId, token, room);
+      const ts = Number(reqUrl.searchParams.get("ts") || req.headers["x-request-ts"] || 0);
+      const sig = reqUrl.searchParams.get("sig") || String(req.headers["x-request-sig"] || "");
+      const auth = this.deps.security.verifySignedHttpRequest("GET", pathname, room, deviceId, token, ts, sig);
       if (!auth.ok) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: auth.reason }));

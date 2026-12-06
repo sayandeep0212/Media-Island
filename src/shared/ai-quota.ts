@@ -24,7 +24,7 @@ export function formatResetCountdown(
   resetAt: number | null | undefined,
   nowMs = Date.now()
 ): string {
-  if (!resetAt) return "Awaiting request";
+  if (!resetAt || !Number.isFinite(resetAt)) return "Awaiting request";
   const diffMs = resetAt - nowMs;
   if (diffMs <= 1000) return "Resets now";
   const totalSec = Math.ceil(diffMs / 1000);
@@ -72,19 +72,45 @@ export function computeQuotaView(
     };
   }
 
-  const inCooldown = info.cooldownUntil > nowMs;
-  let remPct = info.remainingPct ?? 100;
-  let remReq = info.requestsRemaining;
+  const cooldownUntil = Number(info.cooldownUntil ?? 0);
+  const inCooldown = Number.isFinite(cooldownUntil) && cooldownUntil > nowMs;
+  const reqLimit =
+    typeof info.requestsLimit === "number" && Number.isFinite(info.requestsLimit)
+      ? info.requestsLimit
+      : null;
+  let remReq =
+    typeof info.requestsRemaining === "number" && Number.isFinite(info.requestsRemaining)
+      ? info.requestsRemaining
+      : null;
+  const reqUsedToday = Number(info.requestsUsedToday ?? 0) || 0;
+  const tokLimit =
+    typeof info.tokensLimit === "number" && Number.isFinite(info.tokensLimit)
+      ? info.tokensLimit
+      : null;
+  const tokRemaining =
+    typeof info.tokensRemaining === "number" && Number.isFinite(info.tokensRemaining)
+      ? info.tokensRemaining
+      : null;
+  const tokUsedToday = Number(info.tokensUsedToday ?? 0) || 0;
+  const reqResetAt =
+    typeof info.requestsResetAt === "number" && Number.isFinite(info.requestsResetAt)
+      ? info.requestsResetAt
+      : null;
+
+  let remPct =
+    typeof info.remainingPct === "number" && Number.isFinite(info.remainingPct)
+      ? info.remainingPct
+      : 100;
 
   // Live local adjustment when Groq window has elapsed in real time before next poll
   if (
     info.provider === "groq" &&
     !inCooldown &&
-    info.requestsResetAt &&
-    nowMs >= info.requestsResetAt &&
-    info.requestsLimit
+    reqResetAt !== null &&
+    nowMs >= reqResetAt &&
+    reqLimit !== null
   ) {
-    remReq = info.requestsLimit;
+    remReq = reqLimit;
     remPct = 100;
   }
 
@@ -95,21 +121,21 @@ export function computeQuotaView(
   const usedPct = Math.max(0, Math.min(100, Math.round((100 - remPct) * 10) / 10));
 
   const reqText =
-    info.requestsLimit !== null && remReq !== null
-      ? `${remReq}/${info.requestsLimit} reqs left`
-      : `${info.requestsUsedToday} reqs today`;
+    reqLimit !== null && remReq !== null
+      ? `${remReq}/${reqLimit} reqs left`
+      : `${reqUsedToday} reqs today`;
 
   const tokText =
-    info.tokensLimit !== null && info.tokensRemaining !== null
-      ? `${info.tokensRemaining.toLocaleString()}/${info.tokensLimit.toLocaleString()} TPM`
-      : info.tokensUsedToday > 0
-      ? `${info.tokensUsedToday.toLocaleString()} tok today`
+    tokLimit !== null && tokRemaining !== null
+      ? `${tokRemaining.toLocaleString()}/${tokLimit.toLocaleString()} TPM`
+      : tokUsedToday > 0
+      ? `${tokUsedToday.toLocaleString()} tok today`
       : "";
 
   const resetTarget =
-    inCooldown && info.cooldownUntil > nowMs
-      ? info.cooldownUntil
-      : info.requestsResetAt;
+    inCooldown && cooldownUntil > nowMs
+      ? cooldownUntil
+      : reqResetAt;
 
   const resetText = formatResetCountdown(resetTarget, nowMs);
   const statusText = inCooldown

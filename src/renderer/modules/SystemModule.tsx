@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Battery,
   BatteryCharging,
@@ -44,17 +44,49 @@ export const SystemModule: React.FC<{ systemStatus: SystemStatus | null }> = ({ 
   const [cpuHist, setCpuHist] = useState<number[]>([]);
   const [ramHist, setRamHist] = useState<number[]>([]);
   const [netDownHist, setNetDownHist] = useState<number[]>([]);
+  const [volDraft, setVolDraft] = useState<number | null>(null);
+  const lastHistAtRef = useRef(0);
+  const volSendTimerRef = useRef<number | null>(null);
+  const latestVolRef = useRef<number>(50);
 
   useEffect(() => {
     window.island.listAudioDevices().then(setDevices).catch(() => {});
+    return () => {
+      if (volSendTimerRef.current) window.clearTimeout(volSendTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
     if (!systemStatus) return;
+    const now = Date.now();
+    if (now - lastHistAtRef.current < 1500) return;
+    lastHistAtRef.current = now;
     setCpuHist((h) => [...h.slice(-23), systemStatus.cpuPct]);
     setRamHist((h) => [...h.slice(-23), systemStatus.ramPct]);
     setNetDownHist((h) => [...h.slice(-23), systemStatus.netDownBps]);
-  }, [systemStatus]);
+  }, [systemStatus?.cpuPct, systemStatus?.ramPct, systemStatus?.netDownBps]);
+
+  const handleVolumeSlide = (nextVal: number) => {
+    setVolDraft(nextVal);
+    latestVolRef.current = nextVal;
+    if (!volSendTimerRef.current) {
+      volSendTimerRef.current = window.setTimeout(() => {
+        volSendTimerRef.current = null;
+        window.island.setVolume(latestVolRef.current);
+      }, 45);
+    }
+  };
+
+  const commitVolumeSlide = () => {
+    if (volSendTimerRef.current) {
+      window.clearTimeout(volSendTimerRef.current);
+      volSendTimerRef.current = null;
+    }
+    if (volDraft !== null) {
+      window.island.setVolume(volDraft);
+      setVolDraft(null);
+    }
+  };
 
   const s = systemStatus;
 
@@ -148,12 +180,15 @@ export const SystemModule: React.FC<{ systemStatus: SystemStatus | null }> = ({ 
             type="range"
             min={0}
             max={100}
-            value={Math.max(0, s?.volume ?? 50)}
-            onChange={(e) => window.island.setVolume(Number(e.target.value))}
+            value={volDraft ?? Math.max(0, s?.volume ?? 50)}
+            onChange={(e) => handleVolumeSlide(Number(e.target.value))}
+            onPointerUp={commitVolumeSlide}
+            onMouseUp={commitVolumeSlide}
+            onTouchEnd={commitVolumeSlide}
             style={{ flex: 1, accentColor: "var(--accent)" }}
           />
           <span style={{ fontSize: 12, fontWeight: 600, width: 34, textAlign: "right" }}>
-            {s?.muted ? "Mute" : `${Math.round(s?.volume ?? 0)}%`}
+            {s?.muted ? "Mute" : `${Math.round(volDraft ?? s?.volume ?? 0)}%`}
           </span>
         </div>
 

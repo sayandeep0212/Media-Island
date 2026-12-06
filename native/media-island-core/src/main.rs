@@ -61,6 +61,7 @@ enum InCommand {
     SetClipboardText { id: Option<String>, text: String },
     SystemPower { id: Option<String>, action: String },
     LaunchTarget { id: Option<String>, target: String },
+    GetDeviceLocation { id: Option<String> },
     Shutdown,
 }
 
@@ -161,6 +162,13 @@ fn main() {
             Ok(InCommand::LaunchTarget { id, target }) => {
                 let ok = audio_sys::launch_target(&target);
                 emitter.emit(&serde_json::json!({ "type": "ack", "id": id, "cmd": "launch_target", "ok": ok }));
+            }
+            Ok(InCommand::GetDeviceLocation { id }) => {
+                let em = emitter.clone();
+                std::thread::spawn(move || {
+                    let loc = audio_sys::get_device_location();
+                    em.emit(&serde_json::json!({ "type": "device_location", "id": id, "data": loc }));
+                });
             }
             Ok(InCommand::Shutdown) => break,
             Err(err) => {

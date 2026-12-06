@@ -90,18 +90,14 @@ select option {
   background: transparent;
 }
 
-/* Crisp obsidian glass without rectangular dark shadow bleed on transparent window */
+/* Crisp obsidian glass without rectangular dark shadow bleed or heavy DWM blur stall */
 .notch-shell {
-  background: var(--surface);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  background: linear-gradient(180deg, rgba(16, 20, 30, 0.97) 0%, rgba(9, 12, 18, 0.975) 100%);
   border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transform: translateZ(0);
-  backface-visibility: hidden;
   will-change: transform, width, height, border-radius;
 }
 

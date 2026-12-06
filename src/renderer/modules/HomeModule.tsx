@@ -46,15 +46,21 @@ export const HomeModule: React.FC<{
   mediaSnap: MediaSnapshot;
   systemStatus: SystemStatus | null;
   timersSnap: any;
+  settings?: any;
   onNavigate: (id: ModuleId) => void;
-}> = ({ mediaSnap, systemStatus, timersSnap, onNavigate }) => {
+}> = ({ mediaSnap, systemStatus, timersSnap, settings, onNavigate }) => {
   const [weather, setWeather] = useState<any>(null);
   const [clipState, setClipState] = useState<any>(null);
   const [screenSum, setScreenSum] = useState<any>(null);
   const [quickNote, setQuickNote] = useState("");
+  const unit: "c" | "f" = settings?.weatherUnit || "c";
+  const fmtTemp = (c: number) => `${Math.round(unit === "f" ? (c * 9) / 5 + 32 : c)}°`;
 
   useEffect(() => {
     window.island.weatherGet(false).then(setWeather).catch(() => {});
+  }, [settings?.weatherLocation?.name, settings?.weatherLocation?.latitude]);
+
+  useEffect(() => {
     window.island.clipboardGet().then(setClipState).catch(() => {});
     window.island.screentimeGet().then(setScreenSum).catch(() => {});
   }, []);
@@ -138,11 +144,11 @@ export const HomeModule: React.FC<{
             <CloudSun size={14} color="#f59e0b" />
           </div>
           <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
-            {weather ? `${Math.round(weather.currentTempC)}°` : "--"}
+            {weather ? fmtTemp(weather.currentTempC) : "--"}
           </div>
           <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
             {weather
-              ? `${weather.conditionLabel} · H:${Math.round(weather.highC)}° L:${Math.round(weather.lowC)}°`
+              ? `${weather.conditionLabel} · H:${fmtTemp(weather.highC)} L:${fmtTemp(weather.lowC)}`
               : "Tap to configure"}
           </div>
         </div>
