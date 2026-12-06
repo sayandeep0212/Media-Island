@@ -127,6 +127,7 @@ export const MobileApp: React.FC = () => {
   const [uploadMsg, setUploadMsg] = useState("");
   const [posSec, setPosSec] = useState(0);
   const [volDraft, setVolDraft] = useState<number | null>(null);
+  const [glowDraft, setGlowDraft] = useState<number | null>(null);
   const [confirmPower, setConfirmPower] = useState<"restart" | "shutdown" | null>(null);
   const [capturingShot, setCapturingShot] = useState(false);
   const [aiInput, setAiInput] = useState("");
@@ -143,6 +144,8 @@ export const MobileApp: React.FC = () => {
   const transportRef = useRef<RemoteTransport | null>(null);
   const volThrottleRef = useRef<number | null>(null);
   const latestVolRef = useRef<number>(50);
+  const glowThrottleRef = useRef<number | null>(null);
+  const latestGlowRef = useRef<number>(100);
   const aiEndRef = useRef<HTMLDivElement | null>(null);
   const qrRegionId = "qr-reader-region";
 
@@ -792,6 +795,79 @@ export const MobileApp: React.FC = () => {
             >
               <Power size={14} /> Shutdown
             </button>
+          </div>
+
+          <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                Edge Glow Color & Opacity ({Math.round(glowDraft ?? state?.glow?.brightness ?? 100)}%)
+              </span>
+              <input
+                type="color"
+                aria-label="Custom glow color"
+                value={state?.glow?.customColor || "#00f0ff"}
+                onChange={(e) =>
+                  send("setGlow", { value: { enabled: true, mode: "custom", customColor: e.target.value } })
+                }
+                style={{ width: 28, height: 24, border: "none", background: "transparent", cursor: "pointer" }}
+              />
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {[
+                { id: "aurora", label: "Aurora", color: "#00f0ff" },
+                { id: "accent", label: "Accent", color: state?.accentColor || "#22d3ee" },
+                { id: "cyan", label: "Cyan", color: "#00f0ff" },
+                { id: "pink", label: "Pink", color: "#ff2a6d" },
+                { id: "sunset", label: "Sunset", color: "#ff8a3d" },
+                { id: "emerald", label: "Emerald", color: "#05ffa1" },
+                { id: "purple", label: "Purple", color: "#b537f2" },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`m-pill ${(state?.glow?.mode || "aurora") === m.id ? "active" : ""}`}
+                  style={{ padding: "5px 10px", fontSize: 11.5 }}
+                  onClick={() => send("setGlow", { value: { enabled: true, mode: m.id } })}
+                >
+                  <span
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: 99,
+                      background:
+                        m.id === "aurora"
+                          ? "linear-gradient(135deg, #00f0ff, #b537f2, #ff8a3d)"
+                          : m.color,
+                      display: "inline-block",
+                    }}
+                  />
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="range"
+              min={10}
+              max={150}
+              step={5}
+              value={Math.max(10, Math.min(150, glowDraft ?? state?.glow?.brightness ?? 100))}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setGlowDraft(next);
+                latestGlowRef.current = next;
+                if (!glowThrottleRef.current) {
+                  glowThrottleRef.current = window.setTimeout(() => {
+                    glowThrottleRef.current = null;
+                    send("setGlowBrightness", { value: latestGlowRef.current });
+                  }, 140);
+                }
+              }}
+              onPointerUp={() => setGlowDraft(null)}
+              onTouchEnd={() => setGlowDraft(null)}
+              style={{ width: "100%", accentColor: state?.accentColor || "#22d3ee" }}
+            />
           </div>
 
           {confirmPower && (

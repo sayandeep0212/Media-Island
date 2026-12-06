@@ -268,6 +268,38 @@ const SettingsApp: React.FC = () => {
               </label>
 
               <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 13 }}>Custom Glow Color</span>
+                <input
+                  type="color"
+                  value={settings.glow?.customColor || "#00f0ff"}
+                  onChange={(e) =>
+                    update({
+                      glow: { ...settings.glow, mode: "custom", customColor: e.target.value },
+                    })
+                  }
+                />
+              </label>
+
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                <span style={{ fontSize: 13 }}>
+                  Glow Opacity & Intensity ({Math.round(settings.glow?.brightness ?? 100)}%)
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={150}
+                  step={5}
+                  value={Math.max(10, Math.min(150, settings.glow?.brightness ?? 100))}
+                  onChange={(e) =>
+                    update({
+                      glow: { ...settings.glow, brightness: Number(e.target.value) },
+                    })
+                  }
+                  style={{ width: 180, accentColor: "var(--accent)" }}
+                />
+              </label>
+
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: 13 }}>Sleep Blackout Overlay</span>
                 <input
                   type="checkbox"

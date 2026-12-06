@@ -288,11 +288,17 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
         </div>
       </div>
 
-      <div className="card" style={{ padding: "10px 12px" }}>
-        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: "#f4f6fb" }}>
-          System & Ambience Controls
+      <div className="card" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 9 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "#f4f6fb" }}>
+            System, Glow Color & Opacity
+          </span>
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>
+            Opacity {Math.round(glow.brightness ?? 100)}%
+          </span>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+
+        <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
           <button
             type="button"
             className={`pill-btn ${glow.enabled ? "active" : ""}`}
@@ -306,7 +312,7 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
             className={`pill-btn ${glow.sleepBlackout ? "active" : ""}`}
             onClick={() => window.island.setGlowConfig({ sleepBlackout: !glow.sleepBlackout })}
           >
-            <Moon size={13} /> {glow.sleepBlackout ? "Sleep Blackout: ON" : "Blackout Screen"}
+            <Moon size={13} /> {glow.sleepBlackout ? "Sleep Blackout: ON" : "Blackout"}
           </button>
 
           <button
@@ -324,6 +330,87 @@ export const QuickActionsModule: React.FC<{ settings: any }> = ({ settings }) =>
           >
             <Moon size={13} /> Sleep PC
           </button>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          {(
+            [
+              { id: "aurora", label: "Aurora", color: "#00f0ff" },
+              { id: "accent", label: "Accent", color: settings?.accentColor || "#22d3ee" },
+              { id: "cyan", label: "Cyan", color: "#00f0ff" },
+              { id: "pink", label: "Pink", color: "#ff2a6d" },
+              { id: "sunset", label: "Sunset", color: "#ff8a3d" },
+              { id: "emerald", label: "Emerald", color: "#05ffa1" },
+              { id: "purple", label: "Purple", color: "#b537f2" },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`pill-btn ${(glow.mode || "aurora") === m.id ? "active" : ""}`}
+              style={{ padding: "3px 8px", fontSize: 10.5 }}
+              onClick={() => window.island.setGlowConfig({ enabled: true, mode: m.id })}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 99,
+                  background:
+                    m.id === "aurora"
+                      ? "linear-gradient(135deg, #00f0ff, #b537f2, #ff8a3d)"
+                      : m.color,
+                  display: "inline-block",
+                }}
+              />
+              {m.label}
+            </button>
+          ))}
+          <label
+            title="Custom glow color"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 10.5,
+              color: "var(--muted)",
+              cursor: "pointer",
+            }}
+          >
+            <span>Custom</span>
+            <input
+              type="color"
+              value={glow.customColor || "#00f0ff"}
+              onChange={(e) =>
+                window.island.setGlowConfig({
+                  enabled: true,
+                  mode: "custom",
+                  customColor: e.target.value,
+                })
+              }
+              style={{ width: 22, height: 22, border: "none", background: "transparent", padding: 0, cursor: "pointer" }}
+            />
+          </label>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>
+            Glow Opacity
+          </span>
+          <input
+            type="range"
+            min={10}
+            max={150}
+            step={5}
+            value={Math.max(10, Math.min(150, glow.brightness ?? 100))}
+            onChange={(e) =>
+              window.island.setGlowConfig({ brightness: Number(e.target.value) })
+            }
+            style={{ flex: 1, accentColor: "var(--accent)" }}
+          />
+          <span style={{ fontSize: 11, fontWeight: 600, minWidth: 36, textAlign: "right" }}>
+            {Math.round(glow.brightness ?? 100)}%
+          </span>
         </div>
       </div>
     </div>

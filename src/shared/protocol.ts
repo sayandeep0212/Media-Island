@@ -63,7 +63,7 @@ export const GlowConfigSchema = z.object({
   enabled: z.boolean().default(false),
   mode: z.enum(["aurora", "accent", "cyan", "pink", "sunset", "emerald", "purple", "custom"]).default("aurora"),
   customColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#00f0ff"),
-  brightness: z.number().min(30).max(150).default(100),
+  brightness: z.number().min(10).max(150).default(100),
   sleepBlackout: z.boolean().default(false),
   autoSleepIdleMinutes: z.number().min(0).max(240).default(0),
 });

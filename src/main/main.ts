@@ -570,7 +570,7 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
     }
     case "setGlowBrightness": {
       const curr = settingsStore.get().glow;
-      const clamped = Math.max(30, Math.min(150, cmd.value));
+      const clamped = Math.max(10, Math.min(150, Math.round(cmd.value)));
       const updated = settingsStore.update({ glow: { ...curr, brightness: clamped } });
       syncGlowWindow();
       broadcastRenderer("settings:changed", updated);
