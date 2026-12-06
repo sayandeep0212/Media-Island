@@ -189,9 +189,9 @@ export const RemoteCommandSchema = z.discriminatedUnion("cmd", [
   z.object({
     cmd: z.literal("aiCommand"),
     value: z.object({
-      prompt: z.string().max(8000).optional().default(""),
+      prompt: z.string().max(8000).optional(),
       audioBase64: z.string().max(2_500_000).optional(),
-      audioMime: z.string().max(80).optional().default("audio/webm"),
+      audioMime: z.string().max(80).optional(),
     }),
     ...authFields,
   }),
