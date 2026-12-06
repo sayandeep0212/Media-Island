@@ -277,6 +277,14 @@ export class SettingsStore {
           const data = validated.data;
           if (!data.roomCode) data.roomCode = generateRoomCode();
           if (!data.pairingSecret) data.pairingSecret = generatePairingSecret();
+          for (const modId of DEFAULT_DOCK_ORDER) {
+            if (!data.dockOrder.includes(modId)) {
+              data.dockOrder.push(modId);
+              if (!data.enabledModules.includes(modId)) {
+                data.enabledModules.push(modId);
+              }
+            }
+          }
           return data;
         }
       }
