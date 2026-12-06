@@ -91,6 +91,7 @@ export const NotchShell: React.FC = () => {
       }),
       window.island.on("shell:force-collapse", () => {
         if (draggingRef.current.active || showCustomizeDock || showColorPicker || pinnedOpen) return;
+        if (document.querySelector('[data-keep-open="true"]')) return;
         const activeTag = document.activeElement?.tagName;
         if (activeTag === "SELECT" || activeTag === "INPUT" || activeTag === "TEXTAREA") return;
         setExpanded(false);
@@ -191,6 +192,7 @@ export const NotchShell: React.FC = () => {
 
   const handleMouseLeave = () => {
     if (draggingRef.current.active || showCustomizeDock || showColorPicker || pinnedOpen) return;
+    if (document.querySelector('[data-keep-open="true"]')) return;
     if ((settings?.expandTrigger || "hover") !== "hover") return;
     // Keep open if user is actively typing or using a select dropdown inside the island
     const activeTag = document.activeElement?.tagName;

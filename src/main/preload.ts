@@ -114,6 +114,8 @@ contextBridge.exposeInMainWorld("island", {
   assistantSend: (payload: { prompt?: string; audioBase64?: string; audioMime?: string }) =>
     ipcRenderer.invoke("assistant:send", payload),
   assistantClear: () => ipcRenderer.invoke("assistant:clear"),
+  assistantGetQuota: () => ipcRenderer.invoke("assistant:quota"),
+  assistantRefreshQuota: () => ipcRenderer.invoke("assistant:refresh-quota"),
 
   // Event subscriptions (cleanly return unsubscribe callbacks)
   on: (channel: string, listener: (payload: any) => void) => {
@@ -137,6 +139,7 @@ contextBridge.exposeInMainWorld("island", {
       "shell:fullscreen-state",
       "remote:status",
       "assistant:changed",
+      "assistant:quota-changed",
       "screenshot:changed",
     ]);
     if (!allowed.has(channel)) return () => {};

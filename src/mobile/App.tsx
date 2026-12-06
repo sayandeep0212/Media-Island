@@ -29,6 +29,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { interpolatePlaybackPosition } from "@shared/media-ranking";
+import { computeQuotaView } from "@shared/ai-quota";
 import { loadPairingConfig, RemoteTransport } from "./transport";
 
 type MobileTab = "media" | "system" | "ai" | "tools" | "drop";
@@ -71,8 +72,13 @@ export const MobileApp: React.FC = () => {
   const [aiInput, setAiInput] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiRecording, setAiRecording] = useState(false);
+  const [aiRecordSec, setAiRecordSec] = useState(0);
+  const [aiVoiceErr, setAiVoiceErr] = useState("");
+  const [refreshingQuota, setRefreshingQuota] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const speechRecRef = useRef<any>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const transportRef = useRef<RemoteTransport | null>(null);
   const qrRegionId = "qr-reader-region";
@@ -119,6 +125,30 @@ export const MobileApp: React.FC = () => {
     }, 350);
     return () => window.clearInterval(timer);
   }, [state?.activeMedia]);
+
+  useEffect(() => {
+    if (tab !== "ai") return;
+    setNowMs(Date.now());
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [tab]);
+
+  useEffect(() => {
+    if (!aiRecording) {
+      setAiRecordSec(0);
+      return;
+    }
+    const t = window.setInterval(() => {
+      setAiRecordSec((s) => {
+        if (s >= 19 && mediaRecRef.current?.state === "recording") {
+          mediaRecRef.current.stop();
+          setAiRecording(false);
+        }
+        return s + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [aiRecording]);
 
   const send = (cmd: string, extra?: Record<string, unknown>) =>
     transportRef.current?.sendCommand(cmd, extra);
@@ -600,133 +630,311 @@ export const MobileApp: React.FC = () => {
         </>
       )}
 
-      {/* SCREEN 3: AI CHAT & VOICE COMMANDS */}
-      {tab === "ai" && (
-        <>
-          <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8, minHeight: 280 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 13.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
-                <Bot size={15} color="var(--accent)" /> PC Voice & Chat Assistant
-              </span>
-              <span style={{ fontSize: 10.5, color: "var(--muted)" }}>Groq / Gemini failover</span>
-            </div>
+      {/* SCREEN 3: AI CHAT, VOICE & QUOTA */}
+      {tab === "ai" && (() => {
+        const groqQ = computeQuotaView(state?.aiQuota?.groq, "Groq", nowMs);
+        const geminiQ = computeQuotaView(state?.aiQuota?.gemini, "Gemini", nowMs);
+        const submitAiText = async (promptText: string) => {
+          const clean = promptText.trim();
+          if (!clean || aiBusy) return;
+          setAiVoiceErr("");
+          setAiBusy(true);
+          try {
+            await send("aiCommand", { value: { prompt: clean } });
+          } finally {
+            setAiBusy(false);
+          }
+        };
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 340, overflowY: "auto" }}>
-              {!(state?.aiChat?.length) ? (
-                <div style={{ color: "var(--muted)", fontSize: 12, textAlign: "center", padding: "24px 8px" }}>
-                  Ask a question or command your laptop (e.g. "Open Spotify", "Restart laptop", "Pause music", "Take a screenshot").
-                </div>
-              ) : (
-                state.aiChat.map((m: any) => (
-                  <div
-                    key={m.id}
-                    style={{
-                      alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-                      maxWidth: "85%",
-                      background: m.role === "user" ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
-                      border: m.role === "user" ? "1px solid var(--accent-border)" : "1px solid var(--border)",
-                      borderRadius: 12,
-                      padding: "8px 10px",
-                      fontSize: 12.5,
-                    }}
-                  >
-                    <div>{m.text}</div>
-                    {m.actionsExecuted?.length > 0 && (
-                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                        {m.actionsExecuted.map((a: string, i: number) => (
-                          <span
-                            key={i}
-                            style={{ fontSize: 10, padding: "2px 6px", borderRadius: 6, background: "rgba(16,185,129,0.2)", color: "#34d399" }}
-                          >
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {m.providerUsed && (
-                      <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3 }}>
-                        via {m.providerUsed}{m.failoverNotice ? ` · ${m.failoverNotice}` : ""}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+        const toggleMobileVoice = async () => {
+          setAiVoiceErr("");
+          if (aiRecording && speechRecRef.current) {
+            try { speechRecRef.current.stop(); } catch {}
+            speechRecRef.current = null;
+            setAiRecording(false);
+            return;
+          }
+          if (aiRecording && mediaRecRef.current) {
+            mediaRecRef.current.stop();
+            setAiRecording(false);
+            return;
+          }
 
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const q = aiInput.trim();
-                if (!q || aiBusy) return;
-                setAiInput("");
+          if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+                ? "audio/webm"
+                : MediaRecorder.isTypeSupported("audio/mp4")
+                ? "audio/mp4"
+                : "";
+              const rec = mimeType
+                ? new MediaRecorder(stream, { mimeType })
+                : new MediaRecorder(stream);
+              const actualMime = rec.mimeType || mimeType || "audio/webm";
+              audioChunksRef.current = [];
+              rec.ondataavailable = (ev) => {
+                if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+              };
+              rec.onstop = async () => {
+                stream.getTracks().forEach((t) => t.stop());
+                const blob = new Blob(audioChunksRef.current, { type: actualMime });
+                if (blob.size < 350) {
+                  setAiVoiceErr("Voice clip too short. Tap Mic, speak, then tap again.");
+                  return;
+                }
                 setAiBusy(true);
                 try {
-                  await send("aiCommand", { value: { prompt: q } });
+                  const buf = await blob.arrayBuffer();
+                  await send("aiCommand", {
+                    value: {
+                      prompt: "",
+                      audioBase64: arrayBufferToBase64(buf),
+                      audioMime: actualMime.split(";")[0],
+                    },
+                  });
                 } finally {
                   setAiBusy(false);
                 }
-              }}
-              style={{ display: "flex", gap: 6, marginTop: "auto" }}
-            >
-              <button
-                type="button"
-                className="m-pill"
-                style={{
-                  background: aiRecording ? "rgba(244,63,94,0.25)" : undefined,
-                  borderColor: aiRecording ? "var(--danger)" : undefined,
-                  color: aiRecording ? "#fb7185" : undefined,
+              };
+              mediaRecRef.current = rec;
+              rec.start(250);
+              setAiRecording(true);
+              return;
+            } catch (err: any) {
+              // Fall through to SpeechRecognition if MediaRecorder fails
+              setAiVoiceErr(err?.message || "Mic permission unavailable.");
+            }
+          }
+
+          const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+          if (SpeechRec) {
+            try {
+              const sr = new SpeechRec();
+              sr.lang = "en-US";
+              sr.interimResults = false;
+              sr.maxAlternatives = 1;
+              sr.onresult = async (ev: any) => {
+                const spoken = ev?.results?.[0]?.[0]?.transcript || "";
+                setAiRecording(false);
+                speechRecRef.current = null;
+                if (spoken.trim()) {
+                  await submitAiText(spoken.trim());
+                }
+              };
+              sr.onerror = (ev: any) => {
+                setAiRecording(false);
+                speechRecRef.current = null;
+                setAiVoiceErr(
+                  ev?.error === "not-allowed"
+                    ? "Allow microphone permission in browser (use https://media-island.web.app)."
+                    : `Voice error: ${ev?.error || "unavailable"}`
+                );
+              };
+              sr.onend = () => {
+                setAiRecording(false);
+                speechRecRef.current = null;
+              };
+              speechRecRef.current = sr;
+              sr.start();
+              setAiRecording(true);
+              return;
+            } catch {
+              setAiRecording(false);
+            }
+          }
+
+          if (!window.isSecureContext) {
+            setAiVoiceErr("Voice mic requires HTTPS. Open https://media-island.web.app to use voice commands.");
+          } else {
+            setAiVoiceErr("Microphone not supported or permission denied on this browser.");
+          }
+        };
+
+        return (
+          <>
+            {/* Live Groq & Gemini Quota Card */}
+            <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
+                  <Sparkles size={14} color="var(--accent)" /> AI Quota & Reset Status
+                </span>
+                <button
+                  type="button"
+                  className="m-pill"
+                  style={{ padding: "4px 10px", fontSize: 11 }}
+                  disabled={refreshingQuota}
+                  onClick={async () => {
+                    setRefreshingQuota(true);
+                    await send("refreshAiQuota");
+                    setTimeout(() => setRefreshingQuota(false), 1200);
+                  }}
+                >
+                  <RotateCw size={12} /> {refreshingQuota ? "Checking..." : "Refresh"}
+                </button>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                {[groqQ, geminiQ].map((q) => (
+                  <div
+                    key={q.label}
+                    style={{
+                      background: "rgba(255,255,255,0.03)",
+                      border: q.isLimited
+                        ? "1px solid rgba(244,63,94,0.45)"
+                        : "1px solid var(--border)",
+                      borderRadius: 12,
+                      padding: "8px 10px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
+                      <strong style={{ fontSize: 12 }}>{q.label}</strong>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: !q.configured
+                            ? "var(--muted)"
+                            : q.isLimited
+                            ? "#fb7185"
+                            : "var(--accent)",
+                        }}
+                      >
+                        {q.configured ? `${q.remainingPct}% left` : "No key"}
+                      </span>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 99, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                      <div
+                        style={{
+                          width: `${q.configured ? q.remainingPct : 0}%`,
+                          height: "100%",
+                          background: q.isLimited ? "#f43f5e" : "var(--accent)",
+                          transition: "width 200ms ease",
+                        }}
+                      />
+                    </div>
+                    <div style={{ fontSize: 10, color: "var(--muted)" }}>
+                      {q.reqText}
+                      {q.configured ? ` (${q.usedPct}% used)` : ""}
+                    </div>
+                    <div style={{ fontSize: 10, color: q.isLimited ? "#fbbf24" : "var(--muted)" }}>
+                      {q.resetText}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* PC Voice & Chat Card */}
+            <div className="m-card" style={{ display: "flex", flexDirection: "column", gap: 8, minHeight: 280 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
+                  <Bot size={15} color="var(--accent)" /> PC Voice & Chat Assistant
+                </span>
+                <span style={{ fontSize: 10.5, color: "var(--muted)" }}>Groq / Gemini auto-failover</span>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 320, overflowY: "auto" }}>
+                {!(state?.aiChat?.length) ? (
+                  <div style={{ color: "var(--muted)", fontSize: 12, textAlign: "center", padding: "14px 6px", display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div>Ask a question or command your laptop by chat or voice.</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center" }}>
+                      {["Open Spotify", "Take screenshot", "Pause music", "Set volume 50%", "Start 25m focus"].map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          className="m-pill"
+                          onClick={() => submitAiText(sample)}
+                        >
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  state.aiChat.map((m: any) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: m.role === "user" ? "flex-end" : "flex-start",
+                        maxWidth: "85%",
+                        background: m.role === "user" ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
+                        border: m.role === "user" ? "1px solid var(--accent-border)" : "1px solid var(--border)",
+                        borderRadius: 12,
+                        padding: "8px 10px",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div>{m.text}</div>
+                      {m.actionsExecuted?.length > 0 && (
+                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                          {m.actionsExecuted.map((a: string, i: number) => (
+                            <span
+                              key={i}
+                              style={{ fontSize: 10, padding: "2px 6px", borderRadius: 6, background: "rgba(16,185,129,0.2)", color: "#34d399" }}
+                            >
+                              {a}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {m.providerUsed && (
+                        <div style={{ fontSize: 9.5, color: "var(--muted)", marginTop: 3 }}>
+                          via {m.providerUsed}
+                          {m.inputMode === "voice" ? " · voice" : ""}
+                          {m.failoverNotice ? ` · ${m.failoverNotice}` : ""}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {aiVoiceErr && (
+                <div style={{ fontSize: 11, color: "#fb7185" }}>{aiVoiceErr}</div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const q = aiInput.trim();
+                  if (!q || aiBusy) return;
+                  setAiInput("");
+                  await submitAiText(q);
                 }}
-                onClick={async () => {
-                  if (aiRecording && mediaRecRef.current) {
-                    mediaRecRef.current.stop();
-                    setAiRecording(false);
-                    return;
-                  }
-                  try {
-                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
-                    const rec = new MediaRecorder(stream, { mimeType });
-                    audioChunksRef.current = [];
-                    rec.ondataavailable = (ev) => {
-                      if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-                    };
-                    rec.onstop = async () => {
-                      stream.getTracks().forEach((t) => t.stop());
-                      const blob = new Blob(audioChunksRef.current, { type: mimeType });
-                      if (blob.size < 400) return;
-                      setAiBusy(true);
-                      try {
-                        const buf = await blob.arrayBuffer();
-                        await send("aiCommand", {
-                          value: { prompt: "", audioBase64: arrayBufferToBase64(buf), audioMime: mimeType },
-                        });
-                      } finally {
-                        setAiBusy(false);
-                      }
-                    };
-                    mediaRecRef.current = rec;
-                    rec.start();
-                    setAiRecording(true);
-                  } catch {
-                    setAiRecording(false);
-                  }
-                }}
+                style={{ display: "flex", gap: 6, marginTop: "auto" }}
               >
-                {aiRecording ? <MicOff size={15} /> : <Mic size={15} />}
-              </button>
-              <input
-                className="m-input"
-                placeholder={aiBusy ? "Running on PC..." : aiRecording ? "Listening... tap Mic to send" : "Ask or command PC..."}
-                value={aiInput}
-                onChange={(e) => setAiInput(e.target.value)}
-              />
-              <button type="submit" className="m-pill active" disabled={aiBusy || !aiInput.trim()}>
-                <Send size={14} />
-              </button>
-            </form>
-          </div>
-        </>
-      )}
+                <button
+                  type="button"
+                  className="m-pill"
+                  style={{
+                    background: aiRecording ? "rgba(244,63,94,0.25)" : undefined,
+                    borderColor: aiRecording ? "var(--danger)" : undefined,
+                    color: aiRecording ? "#fb7185" : undefined,
+                    flexShrink: 0,
+                  }}
+                  onClick={toggleMobileVoice}
+                  disabled={aiBusy}
+                >
+                  {aiRecording ? <MicOff size={15} /> : <Mic size={15} />}
+                  {aiRecording && <span>0:{String(aiRecordSec).padStart(2, "0")}</span>}
+                </button>
+                <input
+                  className="m-input"
+                  placeholder={aiBusy ? "Running on PC..." : aiRecording ? "Listening... tap Mic to send" : "Ask or command PC..."}
+                  value={aiInput}
+                  onChange={(e) => setAiInput(e.target.value)}
+                />
+                <button type="submit" className="m-pill active" disabled={aiBusy || !aiInput.trim()}>
+                  <Send size={14} />
+                </button>
+              </form>
+            </div>
+          </>
+        );
+      })()}
 
       {/* SCREEN 3: TOOLS (Timers, Clipboard Push, Notes) */}
       {tab === "tools" && (

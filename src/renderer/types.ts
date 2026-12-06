@@ -110,6 +110,8 @@ export interface IslandApi {
   assistantGetHistory(): Promise<any[]>;
   assistantSend(payload: { prompt?: string; audioBase64?: string; audioMime?: string }): Promise<any>;
   assistantClear(): Promise<any[]>;
+  assistantGetQuota(): Promise<any>;
+  assistantRefreshQuota(): Promise<any>;
 
   on(channel: string, listener: (payload: any) => void): () => void;
 }

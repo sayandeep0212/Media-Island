@@ -191,6 +191,7 @@ export const RemoteCommandSchema = z.discriminatedUnion("cmd", [
       "shutdownPc",
       "captureScreenshot",
       "toggleIsland",
+      "refreshAiQuota",
     ]),
     value: z.unknown().optional(),
     deviceId: z.string().min(4).max(80).optional(),

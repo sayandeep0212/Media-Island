@@ -11,6 +11,7 @@ import {
   powerMonitor,
   safeStorage,
   screen,
+  session,
   shell,
   Tray,
   type Display,
@@ -315,6 +316,7 @@ function buildFullSyncState() {
         }
       : null,
     aiChat: aiAssistant?.getHistory().slice(-14) ?? [],
+    aiQuota: aiAssistant?.getQuotaSnapshot() ?? null,
   };
 }
 
@@ -594,6 +596,9 @@ async function handleRemoteCommand(cmd: RemoteCommand): Promise<void> {
       break;
     case "toggleIsland":
       toggleIslandVisibility();
+      break;
+    case "refreshAiQuota":
+      await aiAssistant.refreshQuotaStatus();
       break;
     case "switchModule":
       currentActiveModule = cmd.value;
@@ -1258,6 +1263,8 @@ function registerIpcHandlers(): void {
     aiAssistant.handleInput({ ...payload, source: "desktop" })
   );
   ipcMain.handle("assistant:clear", () => aiAssistant.clearHistory());
+  ipcMain.handle("assistant:quota", () => aiAssistant.getQuotaSnapshot());
+  ipcMain.handle("assistant:refresh-quota", () => aiAssistant.refreshQuotaStatus());
 }
 
 app.whenReady().then(async () => {
@@ -1266,6 +1273,17 @@ app.whenReady().then(async () => {
 
   logger = new AppLogger(userData);
   logger.info("app", `Starting Media Island v${app.getVersion()}`);
+
+  try {
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+      return permission === "media";
+    });
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(permission === "media");
+    });
+  } catch {
+    // ignore if session permission APIs unavailable
+  }
 
   settingsStore = new SettingsStore(userData, envFirebase);
   const envPatch: Partial<AppSettings> = {};
@@ -1293,11 +1311,18 @@ app.whenReady().then(async () => {
   weatherService = new WeatherService(userData, settingsStore);
   screenTimeStore = new ScreenTimeStore(userData, sidecar, settingsStore);
   aiUsageService = new AiUsageService(settingsStore);
-  aiAssistant = new AiAssistantService(settingsStore, executeAssistantAction);
+  aiAssistant = new AiAssistantService(settingsStore, executeAssistantAction, userData);
   aiAssistant.on("change", (history) => {
     broadcastRenderer("assistant:changed", history);
     pushRemoteSync();
   });
+  aiAssistant.on("quota", (quota) => {
+    broadcastRenderer("assistant:quota-changed", quota);
+    pushRemoteSync();
+  });
+  setTimeout(() => {
+    aiAssistant.refreshQuotaStatus().catch(() => {});
+  }, 2500);
   dropStore = new DropStore(app.getPath("downloads"));
   linksStore = new LinksStore(userData);
   currencyService = new CurrencyService(userData);
