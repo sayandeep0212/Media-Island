@@ -49,5 +49,14 @@ npm run build:win       # Produces signed/unpacked NSIS installer in app/release
 ## Optional Chrome Extension
 An optional Chrome extension remains in `/extension` only for edge cases where a browser site suppresses Windows GSMTC (for example inside certain incognito configurations). Toggle **Optional Chrome Extension Enhanced Mode** in Settings -> Media Sources if needed; everything works out of the box with it uninstalled.
 
+## Support & Sponsorship
+If Media Island helps your daily workflow, you can support ongoing development:
+
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/sayandeep0212)
+[![Buy Me a Coffee](https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-ffdd00?logo=buymeacoffee&logoColor=000000&style=for-the-badge)](https://buymeacoffee.com/sayandeep0e)
+
+- GitHub Sponsors: https://github.com/sponsors/sayandeep0212
+- Buy Me a Coffee: https://buymeacoffee.com/sayandeep0e
+
 ## License
 MIT © [sayandeep0212](https://github.com/sayandeep0212)
