@@ -5,6 +5,8 @@
 Media Island transforms the top notch area of your Windows PC into a hardware-accelerated productivity island powered by a native Rust sidecar (`media-island-core.exe`) using **Windows GSMTC** (`GlobalSystemMediaTransportControls`) and **WASAPI Loopback FFT**, paired with a synced mobile PWA remote ([media-island.web.app](https://media-island.web.app)).
 
 [![Download Windows Installer](https://img.shields.io/badge/Download-Windows%20Installer%20(.exe)-0ea5e9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/latest/download/Media.Island.Setup.2.0.0.exe)
+[![Download Linux DEB](https://img.shields.io/badge/Download-Ubuntu%2FDebian%20(.deb)-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/latest/download/media-island_2.0.0_amd64.deb)
+[![Download Linux RPM](https://img.shields.io/badge/Download-Fedora%2FRHEL%20(.rpm)-51A2DA?style=for-the-badge&logo=fedora&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/latest/download/media-island-2.0.0.x86_64.rpm)
 [![Open Mobile Web App](https://img.shields.io/badge/Web%20App-media--island.web.app-10b981?style=for-the-badge&logo=googlechrome&logoColor=white)](https://media-island.web.app)
 [![View Releases](https://img.shields.io/badge/GitHub%20Releases-v2.0.0-1f2937?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sayandeep0212/Media-Island/releases/tag/v2.0.0)
 

@@ -128,3 +128,75 @@ jobs:
             media-island-extension.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-linux:
+    name: Build & Publish Linux (.deb / .rpm)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Packaging Dependencies (rpm)
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Install Root Dependencies
+        run: npm ci
+
+      - name: Build App & Web Remote
+        run: npm run build
+
+      - name: Build Rust Native Core (Linux)
+        working-directory: ./native/media-island-core
+        run: cargo build --release
+
+      - name: Stage Linux Native Sidecar
+        run: |
+          mkdir -p app/bin
+          cp native/media-island-core/target/release/media-island-core app/bin/media-island-core
+          chmod +x app/bin/media-island-core
+
+      - name: Install App Dependencies
+        working-directory: ./app
+        run: npm ci
+
+      - name: Remove Root node_modules Before App Packaging
+        run: rm -rf node_modules
+
+      - name: Package Linux .deb and .rpm
+        working-directory: ./app
+        run: npm run build:linux
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve Release Tag
+        id: vars
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [ -n "${{ github.event.inputs.tag_name }}" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ] || [ "$TAG" = "master" ] || [ "$TAG" = "linux" ]; then
+            TAG="v2.0.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux Packages to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.vars.outputs.tag }}
+          files: |
+            app/release/*.deb
+            app/release/*.rpm
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
