@@ -2,16 +2,20 @@ import React from "react";
 import {
   Activity,
   ArrowLeftRight,
+  Bluetooth,
   Bot,
+  Camera,
   ClipboardList,
   Clock3,
   CloudSun,
   Cpu,
+  FileText,
   FolderInput,
   Globe,
   LayoutGrid,
   Link2,
   Music2,
+  ScrollText,
   Send,
   Sparkles,
   StickyNote,
@@ -37,6 +41,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: 
   Send,
   Sparkles,
   Bot,
+  FileText,
+  Camera,
+  ScrollText,
+  Bluetooth,
 };
 
 export const ModuleIcon: React.FC<{

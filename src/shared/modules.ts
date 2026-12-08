@@ -158,6 +158,34 @@ export const MODULE_MANIFESTS: IslandModuleManifest[] = [
     defaultEnabled: true,
     description: "Read-only local token & cost dashboard for Codex CLI & Claude Code",
   },
+  {
+    id: "converter",
+    name: "Docs & PDF",
+    shortName: "Docs",
+    icon: "FileText",
+    defaultShortcut: "Alt+Shift+D",
+    defaultEnabled: true,
+    description: "Offline Word <-> PDF converter and PDF editor (reorder, rotate, merge, split)",
+  },
+  {
+    id: "capture",
+    name: "Screenshot & Record",
+    shortName: "Capture",
+    icon: "Camera",
+    defaultShortcut: "Alt+Shift+S",
+    defaultEnabled: true,
+    supportsCompactActivity: true,
+    description: "Full-screen & area screenshots plus screen recording with system/mic audio",
+  },
+  {
+    id: "teleprompter",
+    name: "Teleprompter",
+    shortName: "Prompt",
+    icon: "ScrollText",
+    defaultShortcut: "Alt+Shift+P",
+    defaultEnabled: true,
+    description: "Floating notch script prompter with WPM speed control and screen-share hide",
+  },
 ];
 
 export const DEFAULT_DOCK_ORDER: ModuleId[] = MODULE_MANIFESTS.map((m) => m.id);

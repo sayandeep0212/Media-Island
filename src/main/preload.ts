@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld("island", {
   showIsland: () => ipcRenderer.invoke("shell:show"),
   openSettings: (tab?: string) => ipcRenderer.invoke("shell:open-settings", tab),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
+  openPath: (targetPath: string) => ipcRenderer.invoke("shell:open-path", targetPath),
+  setContentProtection: (enabled: boolean) =>
+    ipcRenderer.invoke("shell:set-content-protection", enabled),
   showNotification: (title: string, body: string) => ipcRenderer.send("shell:notify", { title, body }),
   getAppInfo: () => ipcRenderer.invoke("shell:app-info"),
   listDisplays: () => ipcRenderer.invoke("shell:displays"),
@@ -45,6 +48,9 @@ contextBridge.exposeInMainWorld("island", {
   setBrightness: (level: number) => ipcRenderer.invoke("system:set-brightness", level),
   listAudioDevices: () => ipcRenderer.invoke("system:audio-devices"),
   setAudioDevice: (deviceId: string) => ipcRenderer.invoke("system:set-audio-device", deviceId),
+  listBluetoothDevices: (force?: boolean) =>
+    ipcRenderer.invoke("system:bluetooth-devices", Boolean(force)),
+  clearBluetoothRecords: () => ipcRenderer.invoke("system:bluetooth-clear"),
   systemPower: (action: "lock" | "sleep" | "shutdown" | "restart") =>
     ipcRenderer.invoke("system:power", action),
   launchPinnedApp: (appId: string) => ipcRenderer.invoke("system:launch-pinned", appId),
@@ -116,6 +122,22 @@ contextBridge.exposeInMainWorld("island", {
   assistantClear: () => ipcRenderer.invoke("assistant:clear"),
   assistantGetQuota: () => ipcRenderer.invoke("assistant:quota"),
   assistantRefreshQuota: () => ipcRenderer.invoke("assistant:refresh-quota"),
+
+  converterStatus: () => ipcRenderer.invoke("converter:status"),
+  converterClear: () => ipcRenderer.invoke("converter:clear"),
+  converterToPdf: (filePath: string) => ipcRenderer.invoke("converter:to-pdf", filePath),
+  converterPdfToWord: (filePath: string) => ipcRenderer.invoke("converter:pdf-to-word", filePath),
+  converterInspectPdf: (filePath: string) => ipcRenderer.invoke("converter:inspect-pdf", filePath),
+  converterEditPdf: (req: Record<string, unknown>) => ipcRenderer.invoke("converter:edit-pdf", req),
+
+  captureRecent: () => ipcRenderer.invoke("capture:recent"),
+  captureTakeScreenshot: (mode: "fullscreen" | "area") => ipcRenderer.invoke("capture:screenshot", mode),
+  capturePickArea: () => ipcRenderer.invoke("capture:pick-area"),
+  captureGetSources: () => ipcRenderer.invoke("capture:get-sources"),
+  captureSaveRecording: (payload: { bytes: Uint8Array; width: number; height: number }) =>
+    ipcRenderer.invoke("capture:save-recording", payload),
+  captureOpenFolder: (kind: "screenshots" | "recordings") =>
+    ipcRenderer.invoke("capture:open-folder", kind),
 
   // Event subscriptions (cleanly return unsubscribe callbacks)
   on: (channel: string, listener: (payload: any) => void) => {

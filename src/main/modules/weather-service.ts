@@ -12,6 +12,7 @@ export interface WeatherForecastSnapshot {
   feelsLikeC: number;
   weatherCode: number;
   conditionLabel: string;
+  isDay?: boolean;
   highC: number;
   lowC: number;
   humidity: number;
@@ -310,7 +311,7 @@ export class WeatherService {
 
       const url =
         `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}` +
-        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m` +
         `&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,sunrise,sunset` +
         `&timezone=auto&forecast_days=5`;
 
@@ -341,6 +342,10 @@ export class WeatherService {
         }));
 
         const code = Number(json.current?.weather_code ?? 0);
+        const isDay =
+          typeof json.current?.is_day === "number"
+            ? json.current.is_day === 1
+            : true;
         const snapshot: WeatherForecastSnapshot = {
           locationName: loc.name,
           country: loc.country,
@@ -350,6 +355,7 @@ export class WeatherService {
           feelsLikeC: Number(json.current?.apparent_temperature ?? 0),
           weatherCode: code,
           conditionLabel: describeWeatherCode(code),
+          isDay,
           highC: daily[0]?.maxC ?? Number(json.current?.temperature_2m ?? 0),
           lowC: daily[0]?.minC ?? Number(json.current?.temperature_2m ?? 0),
           humidity: Number(json.current?.relative_humidity_2m ?? 0),

@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   Battery,
   BatteryCharging,
+  Bluetooth,
   ChevronLeft,
   ChevronRight,
   LocateFixed,
@@ -18,6 +19,8 @@ import type { ModuleId } from "@shared/protocol";
 import type { MediaSnapshot, SystemStatus } from "../types";
 import { ModuleIcon } from "./ModuleIcon";
 import { getStickersList, StickerBadge } from "./StickerBadge";
+import { WeatherVisual } from "./WeatherVisual";
+import type { BluetoothDevice } from "../types";
 
 const loadHome = () => import("../modules/HomeModule");
 const loadMedia = () => import("../modules/MediaModule");
@@ -35,6 +38,9 @@ const loadScreenTime = () => import("../modules/ScreenTimeModule");
 const loadDrop = () => import("../modules/DropModule");
 const loadAiUsage = () => import("../modules/AiUsageModule");
 const loadAssistant = () => import("../modules/AssistantModule");
+const loadConverter = () => import("../modules/ConverterModule");
+const loadCapture = () => import("../modules/CaptureModule");
+const loadTeleprompter = () => import("../modules/TeleprompterModule");
 
 const HomeModule = React.lazy(loadHome);
 const MediaModule = React.lazy(loadMedia);
@@ -52,6 +58,9 @@ const ScreenTimeModule = React.lazy(loadScreenTime);
 const DropModule = React.lazy(loadDrop);
 const AiUsageModule = React.lazy(loadAiUsage);
 const AssistantModule = React.lazy(loadAssistant);
+const ConverterModule = React.lazy(loadConverter);
+const CaptureModule = React.lazy(loadCapture);
+const TeleprompterModule = React.lazy(loadTeleprompter);
 
 class ModuleErrorBoundary extends React.Component<
   { moduleKey: string; children: React.ReactNode },
@@ -102,6 +111,8 @@ export const NotchShell: React.FC = () => {
   });
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [timersSnap, setTimersSnap] = useState<any>(null);
+  const [btDevices, setBtDevices] = useState<BluetoothDevice[]>([]);
+  const [headerWeather, setHeaderWeather] = useState<any>(null);
   const [showCustomizeDock, setShowCustomizeDock] = useState(false);
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
@@ -150,6 +161,12 @@ export const NotchShell: React.FC = () => {
     window.island.getMediaSnapshot().then(setMediaSnap);
     window.island.getSystemStatus().then(setSystemStatus);
     window.island.timersGet().then(setTimersSnap);
+    window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
+    window.island.weatherGet(false).then(setHeaderWeather).catch(() => {});
+
+    const pollBt = window.setInterval(() => {
+      window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
+    }, 15_000);
 
     const unsubs = [
       window.island.on("settings:changed", setSettings),
@@ -191,10 +208,14 @@ export const NotchShell: React.FC = () => {
         loadScreenTime(),
         loadDrop(),
         loadAiUsage(),
+        loadConverter(),
+        loadCapture(),
+        loadTeleprompter(),
       ]).catch(() => {});
     }, 450);
 
     return () => {
+      window.clearInterval(pollBt);
       window.clearTimeout(preloadTimer);
       unsubs.forEach((fn) => fn());
     };
@@ -393,6 +414,12 @@ export const NotchShell: React.FC = () => {
         return <AssistantModule settings={settings} />;
       case "ai-usage":
         return <AiUsageModule settings={settings} />;
+      case "converter":
+        return <ConverterModule />;
+      case "capture":
+        return <CaptureModule />;
+      case "teleprompter":
+        return <TeleprompterModule />;
       default:
         return null;
     }
@@ -650,6 +677,64 @@ export const NotchShell: React.FC = () => {
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+                  {headerWeather && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModule("weather")}
+                      title={`${headerWeather.locationName}: ${headerWeather.conditionLabel}`}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        fontSize: 11,
+                        padding: "2px 8px",
+                        borderRadius: 99,
+                        border: "none",
+                        background: "rgba(255,255,255,0.05)",
+                        color: "var(--text)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <WeatherVisual
+                        code={headerWeather.weatherCode}
+                        windKph={headerWeather.windKph}
+                        isDay={headerWeather.isDay ?? true}
+                        size={18}
+                      />
+                      <span>{Math.round(headerWeather.currentTempC)}°</span>
+                    </button>
+                  )}
+
+                  {btDevices.find((d) => d.connected) && (() => {
+                    const activeBt = btDevices.find((d) => d.connected)!;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setActiveModule("system")}
+                        title={`Bluetooth connected: ${activeBt.name}`}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          fontSize: 10.5,
+                          padding: "3px 8px",
+                          borderRadius: 99,
+                          border: "1px solid rgba(56,189,248,0.28)",
+                          background: "rgba(56,189,248,0.12)",
+                          color: "#7dd3fc",
+                          cursor: "pointer",
+                          maxWidth: 145,
+                        }}
+                      >
+                        <Bluetooth size={11} />
+                        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {activeBt.name}
+                        </span>
+                        {activeBt.batteryPct >= 0 && <strong>{activeBt.batteryPct}%</strong>}
+                      </button>
+                    );
+                  })()}
+
                   {systemStatus?.hasBattery && systemStatus.batteryPct >= 0 && (
                     <div
                       title={systemStatus.pluggedIn ? "Plugged in" : "On battery"}

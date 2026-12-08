@@ -19,6 +19,7 @@
     "start": "npm run build:main && npm run build:renderer && npm --prefix app start"
   },
   "dependencies": {
+    "pdf-lib": "^1.17.1",
     "stick-it-up": "^0.4.0"
   },
   "devDependencies": {

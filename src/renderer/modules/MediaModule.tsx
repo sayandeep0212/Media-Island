@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Disc3,
+  Eye,
+  EyeOff,
   Music2,
   Pause,
   Play,
@@ -8,6 +10,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Video,
 } from "lucide-react";
 import { interpolatePlaybackPosition } from "@shared/media-ranking";
 import { AudioSpectrum } from "../components/AudioSpectrum";
@@ -28,6 +31,102 @@ export const MediaModule: React.FC<{
   const active = snapshot.active;
   const [posSec, setPosSec] = useState(0);
   const [scrubbing, setScrubbing] = useState<number | null>(null);
+  const [showLiveVideo, setShowLiveVideo] = useState(false);
+  const [videoSources, setVideoSources] = useState<Array<{ id: string; name: string }>>([]);
+  const [pickedSourceId, setPickedSourceId] = useState("");
+  const [videoErr, setVideoErr] = useState("");
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const videoStreamRef = useRef<MediaStream | null>(null);
+
+  const likelyVideo = Boolean(
+    active &&
+      (active.playbackType === "video" ||
+        /(youtube|vimeo|twitch|netflix|prime|hotstar|vlc|mpc|mpv|potplayer|chrome|edge|firefox|brave)/i.test(
+          `${active.appName} ${active.title} ${active.artist}`
+        ))
+  );
+
+  useEffect(() => {
+    if (!showLiveVideo) {
+      if (videoStreamRef.current) {
+        videoStreamRef.current.getTracks().forEach((t) => t.stop());
+        videoStreamRef.current = null;
+      }
+      if (videoElRef.current) {
+        videoElRef.current.srcObject = null;
+      }
+      setVideoErr("");
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await window.island.captureGetSources();
+        if (cancelled) return;
+        const winList = list.filter((s) => s.id.startsWith("window:") || s.id.startsWith("screen:"));
+        setVideoSources(winList);
+
+        let chosenId = pickedSourceId;
+        if (!chosenId || !winList.some((w) => w.id === chosenId)) {
+          const titleKey = (active?.title || "").toLowerCase().slice(0, 14);
+          const appKey = (active?.appName || "").toLowerCase();
+          const matched =
+            winList.find((w) => titleKey && w.name.toLowerCase().includes(titleKey)) ||
+            winList.find((w) => appKey && w.name.toLowerCase().includes(appKey)) ||
+            winList.find((w) => /(youtube|vlc|chrome|edge|firefox|mpv|mpc)/i.test(w.name)) ||
+            winList.find((w) => w.id.startsWith("screen:")) ||
+            winList[0];
+          chosenId = matched?.id || "";
+          if (chosenId) setPickedSourceId(chosenId);
+        }
+        if (!chosenId) {
+          setVideoErr("No window found to preview.");
+          return;
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            mandatory: {
+              chromeMediaSource: "desktop",
+              chromeMediaSourceId: chosenId,
+              maxWidth: 640,
+              maxHeight: 360,
+              maxFrameRate: 30,
+            },
+          } as any,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoStreamRef.current) {
+          videoStreamRef.current.getTracks().forEach((t) => t.stop());
+        }
+        videoStreamRef.current = stream;
+        if (videoElRef.current) {
+          videoElRef.current.srcObject = stream;
+          await videoElRef.current.play().catch(() => {});
+        }
+        setVideoErr("");
+      } catch (err: any) {
+        if (!cancelled) setVideoErr(err?.message || "Could not preview video window");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showLiveVideo, pickedSourceId, active?.sessionId]);
+
+  useEffect(() => {
+    return () => {
+      if (videoStreamRef.current) {
+        videoStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -103,6 +202,57 @@ export const MediaModule: React.FC<{
               <span>{s.appName}</span>
             </button>
           ))}
+          <button
+            type="button"
+            className={`pill-btn ${showLiveVideo ? "active" : ""}`}
+            style={{ marginLeft: "auto" }}
+            onClick={() => setShowLiveVideo((v) => !v)}
+            title="Watch the playing video window live inside the notch"
+          >
+            {showLiveVideo ? <EyeOff size={12} /> : <Video size={12} />}
+            <span>{showLiveVideo ? "Hide Video" : likelyVideo ? "Watch Video" : "Live Video"}</span>
+          </button>
+        </div>
+      )}
+
+      {showLiveVideo && (
+        <div className="card" style={{ padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 600 }}>
+              <Eye size={12} color="var(--accent)" /> Live Video Preview
+            </span>
+            {videoSources.length > 0 && (
+              <select
+                className="text-input"
+                style={{ fontSize: 10.5, padding: "2px 6px", maxWidth: 260 }}
+                value={pickedSourceId}
+                onChange={(e) => setPickedSourceId(e.target.value)}
+              >
+                {videoSources.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {videoErr ? (
+            <div style={{ fontSize: 11, color: "#fb7185" }}>{videoErr}</div>
+          ) : (
+            <video
+              ref={videoElRef}
+              autoPlay
+              muted
+              playsInline
+              style={{
+                width: "100%",
+                height: 150,
+                objectFit: "contain",
+                background: "#020408",
+                borderRadius: 10,
+              }}
+            />
+          )}
         </div>
       )}
 

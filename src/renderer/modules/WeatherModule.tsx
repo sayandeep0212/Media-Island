@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { CloudSun, Droplets, MapPin, RefreshCw, Sunrise, Sunset, Wind } from "lucide-react";
+import { Droplets, MapPin, RefreshCw, Sunrise, Sunset, Wind } from "lucide-react";
+import { WeatherVisual, isRainCode } from "../components/WeatherVisual";
 
 function fmtTemp(c: number, unit: "c" | "f"): string {
   const v = unit === "f" ? (c * 9) / 5 + 32 : c;
@@ -154,9 +155,31 @@ export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <CloudSun size={28} color="#f59e0b" />
-          <span style={{ fontSize: 30, fontWeight: 700 }}>{fmtTemp(weather.currentTempC, unit)}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <WeatherVisual
+            code={weather.weatherCode}
+            windKph={weather.windKph}
+            isDay={weather.isDay ?? true}
+            size={46}
+          />
+          <div>
+            <div style={{ fontSize: 28, fontWeight: 700, lineHeight: 1 }}>{fmtTemp(weather.currentTempC, unit)}</div>
+            <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 9.5, padding: "1px 6px", borderRadius: 99, background: "rgba(255,255,255,0.08)", color: "var(--muted)" }}>
+                {weather.isDay === false ? "Night" : "Day"}
+              </span>
+              {isRainCode(weather.weatherCode) && (
+                <span style={{ fontSize: 9.5, padding: "1px 6px", borderRadius: 99, background: "rgba(56,189,248,0.18)", color: "#7dd3fc" }}>
+                  Rain
+                </span>
+              )}
+              {weather.windKph >= 15 && (
+                <span style={{ fontSize: 9.5, padding: "1px 6px", borderRadius: 99, background: "rgba(125,211,252,0.16)", color: "#bae6fd" }}>
+                  Windy
+                </span>
+              )}
+            </div>
+          </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <button
               type="button"
@@ -179,12 +202,17 @@ export const WeatherModule: React.FC<{ settings: any }> = ({ settings }) => {
 
       {/* HOURLY STRIP */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 6 }}>
-        {(weather.hourly || []).map((h: any) => (
-          <div key={h.timeIso} className="card" style={{ textAlign: "center", padding: "7px 4px" }}>
-            <div style={{ fontSize: 10, color: "var(--muted)" }}>{h.timeIso.slice(11, 16)}</div>
-            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 3 }}>{fmtTemp(h.tempC, unit)}</div>
-          </div>
-        ))}
+        {(weather.hourly || []).map((h: any) => {
+          const hr = Number(h.timeIso?.slice(11, 13) ?? 12);
+          const hourIsDay = hr >= 6 && hr < 19;
+          return (
+            <div key={h.timeIso} className="card" style={{ textAlign: "center", padding: "6px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+              <div style={{ fontSize: 10, color: "var(--muted)" }}>{h.timeIso.slice(11, 16)}</div>
+              <WeatherVisual code={h.code} windKph={weather.windKph} isDay={hourIsDay} size={22} />
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>{fmtTemp(h.tempC, unit)}</div>
+            </div>
+          );
+        })}
       </div>
 
       {/* 5-DAY FORECAST + METRICS */}

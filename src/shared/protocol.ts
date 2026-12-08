@@ -9,6 +9,9 @@ export const ModuleIdSchema = z.enum([
   "timers",
   "shelf",
   "drop",
+  "converter",
+  "capture",
+  "teleprompter",
   "weather",
   "clock",
   "units",
@@ -112,6 +115,18 @@ export const AudioDeviceSchema = z.object({
 });
 
 export type AudioDevice = z.infer<typeof AudioDeviceSchema>;
+
+export const BluetoothDeviceSchema = z.object({
+  id: z.string().min(1).max(200),
+  name: z.string().min(1).max(160),
+  address: z.string().max(64).default(""),
+  connected: z.boolean(),
+  batteryPct: z.number().min(-1).max(100).default(-1),
+  category: z.enum(["audio", "input", "wearable", "peripheral"]).default("peripheral"),
+  lastSeenAt: z.number().default(0),
+});
+
+export type BluetoothDevice = z.infer<typeof BluetoothDeviceSchema>;
 
 const authFields = {
   deviceId: z.string().min(4).max(80).optional(),

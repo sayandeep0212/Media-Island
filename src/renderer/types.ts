@@ -1,4 +1,12 @@
-import type { AudioDevice, GlowConfig, MediaSession, ModuleId, PinnedApp, SystemStatus } from "@shared/protocol";
+import type {
+  AudioDevice,
+  BluetoothDevice,
+  GlowConfig,
+  MediaSession,
+  ModuleId,
+  PinnedApp,
+  SystemStatus,
+} from "@shared/protocol";
 
 export interface MediaSnapshot {
   active: MediaSession | null;
@@ -28,6 +36,8 @@ export interface IslandApi {
   showIsland(): Promise<void>;
   openSettings(tab?: string): Promise<void>;
   openExternal(url: string): Promise<boolean>;
+  openPath(targetPath: string): Promise<string>;
+  setContentProtection(enabled: boolean): Promise<boolean>;
   showNotification(title: string, body: string): void;
   getAppInfo(): Promise<any>;
   listDisplays(): Promise<Array<{ id: number; label: string; bounds: any; scaleFactor: number; primary: boolean }>>;
@@ -54,6 +64,8 @@ export interface IslandApi {
   setBrightness(level: number): Promise<boolean>;
   listAudioDevices(): Promise<AudioDevice[]>;
   setAudioDevice(deviceId: string): Promise<boolean>;
+  listBluetoothDevices(force?: boolean): Promise<BluetoothDevice[]>;
+  clearBluetoothRecords(): Promise<BluetoothDevice[]>;
   systemPower(action: "lock" | "sleep" | "shutdown" | "restart"): Promise<boolean>;
   launchPinnedApp(appId: string): Promise<boolean>;
   resolveAppIcons(): Promise<Record<string, string>>;
@@ -113,6 +125,28 @@ export interface IslandApi {
   assistantGetQuota(): Promise<any>;
   assistantRefreshQuota(): Promise<any>;
 
+  converterStatus(): Promise<{ engine: string; recent: any[] }>;
+  converterClear(): Promise<any[]>;
+  converterToPdf(filePath: string): Promise<any>;
+  converterPdfToWord(filePath: string): Promise<any>;
+  converterInspectPdf(filePath: string): Promise<{ filePath: string; fileName: string; pageCount: number; sizeBytes: number }>;
+  converterEditPdf(req: Record<string, unknown>): Promise<any>;
+
+  captureRecent(): Promise<any[]>;
+  captureTakeScreenshot(mode: "fullscreen" | "area"): Promise<any>;
+  capturePickArea(): Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    displayId: number;
+    displayBounds: { x: number; y: number; width: number; height: number };
+    scaleFactor: number;
+  } | null>;
+  captureGetSources(): Promise<Array<{ id: string; name: string; displayId: string; thumbnailDataUrl: string }>>;
+  captureSaveRecording(payload: { bytes: Uint8Array; width: number; height: number }): Promise<any>;
+  captureOpenFolder(kind: "screenshots" | "recordings"): Promise<void>;
+
   on(channel: string, listener: (payload: any) => void): () => void;
 }
 
@@ -122,4 +156,4 @@ declare global {
   }
 }
 
-export type { ModuleId, PinnedApp, AudioDevice, GlowConfig, MediaSession, SystemStatus };
+export type { ModuleId, PinnedApp, AudioDevice, BluetoothDevice, GlowConfig, MediaSession, SystemStatus };

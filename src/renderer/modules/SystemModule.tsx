@@ -2,13 +2,19 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Battery,
   BatteryCharging,
+  Bluetooth,
   Cpu,
+  Gamepad2,
   HardDrive,
+  Headphones,
+  RefreshCw,
+  Trash2,
   Volume2,
   VolumeX,
+  Watch,
   Wifi,
 } from "lucide-react";
-import type { AudioDevice, SystemStatus } from "../types";
+import type { AudioDevice, BluetoothDevice, SystemStatus } from "../types";
 
 const Sparkline: React.FC<{ data: number[]; max?: number; color: string }> = ({
   data,
@@ -41,6 +47,8 @@ function fmtRate(bps: number): string {
 
 export const SystemModule: React.FC<{ systemStatus: SystemStatus | null }> = ({ systemStatus }) => {
   const [devices, setDevices] = useState<AudioDevice[]>([]);
+  const [btDevices, setBtDevices] = useState<BluetoothDevice[]>([]);
+  const [btScanning, setBtScanning] = useState(false);
   const [cpuHist, setCpuHist] = useState<number[]>([]);
   const [ramHist, setRamHist] = useState<number[]>([]);
   const [netDownHist, setNetDownHist] = useState<number[]>([]);
@@ -51,6 +59,7 @@ export const SystemModule: React.FC<{ systemStatus: SystemStatus | null }> = ({ 
 
   useEffect(() => {
     window.island.listAudioDevices().then(setDevices).catch(() => {});
+    window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
     return () => {
       if (volSendTimerRef.current) window.clearTimeout(volSendTimerRef.current);
     };
@@ -211,6 +220,118 @@ export const SystemModule: React.FC<{ systemStatus: SystemStatus | null }> = ({ 
             ))
           )}
         </select>
+      </div>
+
+      {/* BLUETOOTH CONNECTED DEVICES & RECORDS */}
+      <div className="card" style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}>
+            <Bluetooth size={14} color="#38bdf8" />
+            Bluetooth Devices & Records
+            <span style={{ fontSize: 10.5, color: "var(--muted)", fontWeight: 500 }}>
+              ({btDevices.filter((d) => d.connected).length} connected · {btDevices.length} recorded)
+            </span>
+          </span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              type="button"
+              className="pill-btn"
+              style={{ fontSize: 10.5, padding: "2px 8px" }}
+              onClick={async () => {
+                setBtScanning(true);
+                try {
+                  const list = await window.island.listBluetoothDevices(true);
+                  setBtDevices(list);
+                } finally {
+                  setBtScanning(false);
+                }
+              }}
+            >
+              <RefreshCw size={10} className={btScanning ? "vinyl-spin" : ""} /> Scan
+            </button>
+            {btDevices.some((d) => !d.connected) && (
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: 10.5, padding: "2px 8px" }}
+                onClick={() => window.island.clearBluetoothRecords().then(setBtDevices)}
+                title="Clear disconnected records"
+              >
+                <Trash2 size={10} /> Clear Old
+              </button>
+            )}
+          </div>
+        </div>
+
+        {btDevices.length === 0 ? (
+          <div style={{ fontSize: 11, color: "var(--muted)" }}>
+            No Bluetooth devices connected or recorded yet. Pair headphones, speakers, or peripherals in Windows Bluetooth settings.
+          </div>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+            {btDevices.slice(0, 6).map((dev) => {
+              const IconComp =
+                dev.category === "audio"
+                  ? Headphones
+                  : dev.category === "input"
+                  ? Gamepad2
+                  : dev.category === "wearable"
+                  ? Watch
+                  : Bluetooth;
+              return (
+                <div
+                  key={dev.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    padding: "6px 9px",
+                    borderRadius: 10,
+                    background: dev.connected ? "rgba(56,189,248,0.09)" : "rgba(255,255,255,0.04)",
+                    border: `1px solid ${dev.connected ? "rgba(56,189,248,0.28)" : "rgba(255,255,255,0.07)"}`,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <IconComp size={14} color={dev.connected ? "#38bdf8" : "#64748b"} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {dev.name}
+                      </div>
+                      <div style={{ fontSize: 9.5, color: dev.connected ? "#34d399" : "var(--muted)" }}>
+                        {dev.connected ? "Connected" : dev.lastSeenAt ? `Last seen ${new Date(dev.lastSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Paired"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {dev.batteryPct >= 0 ? (
+                    <div
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: "2px 7px",
+                        borderRadius: 99,
+                        background: dev.batteryPct <= 20 ? "rgba(244,63,94,0.2)" : "rgba(16,185,129,0.18)",
+                        color: dev.batteryPct <= 20 ? "#fb7185" : "#34d399",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Battery size={11} />
+                      <span>{dev.batteryPct}%</span>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: 9.5, color: "var(--muted)", flexShrink: 0 }}>
+                      {dev.connected ? "Active" : "Offline"}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

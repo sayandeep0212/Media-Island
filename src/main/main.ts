@@ -28,7 +28,10 @@ import { AppLogger } from "./logger";
 import { MediaCoordinator } from "./media/coordinator";
 import { AiAssistantService, type AiActionDirective } from "./modules/ai-assistant-service";
 import { AiUsageService } from "./modules/ai-usage-service";
+import { BluetoothService } from "./modules/bluetooth-service";
+import { CaptureService, pickAreaOverlay } from "./modules/capture-service";
 import { ClipboardStore } from "./modules/clipboard-store";
+import { ConverterService, type PdfEditRequest } from "./modules/converter-service";
 import { CurrencyService } from "./modules/currency-service";
 import { DropStore } from "./modules/drop-store";
 import { LinksStore } from "./modules/links-store";
@@ -183,6 +186,9 @@ let weatherService: WeatherService;
 let screenTimeStore: ScreenTimeStore;
 let aiUsageService: AiUsageService;
 let aiAssistant: AiAssistantService;
+let bluetoothService: BluetoothService;
+let converterService: ConverterService;
+let captureService: CaptureService;
 let dropStore: DropStore;
 let linksStore: LinksStore;
 let currencyService: CurrencyService;
@@ -1329,6 +1335,73 @@ function registerIpcHandlers(): void {
   ipcMain.handle("assistant:clear", () => aiAssistant.clearHistory());
   ipcMain.handle("assistant:quota", () => aiAssistant.getQuotaSnapshot());
   ipcMain.handle("assistant:refresh-quota", () => aiAssistant.refreshQuotaStatus());
+
+  ipcMain.handle("shell:set-content-protection", (_ev, enabled: boolean) => {
+    if (win && !win.isDestroyed()) {
+      win.setContentProtection(Boolean(enabled));
+    }
+    return Boolean(enabled);
+  });
+  ipcMain.handle("shell:open-path", (_ev, targetPath: string) => {
+    if (targetPath && fs.existsSync(targetPath)) {
+      return shell.openPath(targetPath);
+    }
+    return "";
+  });
+
+  ipcMain.handle("system:bluetooth-devices", (_ev, force: boolean) =>
+    bluetoothService.listDevices(Boolean(force))
+  );
+  ipcMain.handle("system:bluetooth-clear", () => bluetoothService.clearDisconnectedRecords());
+
+  ipcMain.handle("converter:status", () => converterService.getStatus());
+  ipcMain.handle("converter:clear", () => converterService.clearRecent());
+  ipcMain.handle("converter:to-pdf", (_ev, filePath: string) =>
+    converterService.convertToPdf(filePath)
+  );
+  ipcMain.handle("converter:pdf-to-word", (_ev, filePath: string) =>
+    converterService.convertPdfToWord(filePath)
+  );
+  ipcMain.handle("converter:inspect-pdf", (_ev, filePath: string) =>
+    converterService.inspectPdf(filePath)
+  );
+  ipcMain.handle("converter:edit-pdf", (_ev, req: PdfEditRequest) =>
+    converterService.editPdf(req)
+  );
+
+  ipcMain.handle("capture:recent", () => captureService.getRecent());
+  ipcMain.handle("capture:screenshot", (_ev, mode: "fullscreen" | "area") =>
+    captureService.takeScreenshot(mode)
+  );
+  ipcMain.handle("capture:pick-area", async () => {
+    if (win && !win.isDestroyed()) win.setOpacity(0);
+    try {
+      return await pickAreaOverlay();
+    } finally {
+      if (win && !win.isDestroyed()) win.setOpacity(1);
+    }
+  });
+  ipcMain.handle("capture:get-sources", async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ["window", "screen"],
+      thumbnailSize: { width: 320, height: 180 },
+      fetchWindowIcons: false,
+    });
+    return sources.map((s) => ({
+      id: s.id,
+      name: s.name,
+      displayId: s.display_id || "",
+      thumbnailDataUrl: s.thumbnail.isEmpty() ? "" : s.thumbnail.toDataURL(),
+    }));
+  });
+  ipcMain.handle(
+    "capture:save-recording",
+    (_ev, payload: { bytes: Uint8Array; width: number; height: number }) =>
+      captureService.saveRecording(payload.bytes, payload.width, payload.height)
+  );
+  ipcMain.handle("capture:open-folder", (_ev, kind: "screenshots" | "recordings") =>
+    captureService.openFolder(kind)
+  );
 }
 
 app.whenReady().then(async () => {
@@ -1381,6 +1454,26 @@ app.whenReady().then(async () => {
   screenTimeStore = new ScreenTimeStore(userData, sidecar, settingsStore);
   aiUsageService = new AiUsageService(settingsStore);
   aiAssistant = new AiAssistantService(settingsStore, executeAssistantAction, userData);
+  bluetoothService = new BluetoothService(userData);
+  converterService = new ConverterService(userData, async (html, outPath) => {
+    const tmpWin = new BrowserWindow({
+      show: false,
+      width: 820,
+      height: 1100,
+      webPreferences: { sandbox: true, contextIsolation: true },
+    });
+    try {
+      await tmpWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const pdfBuf = await tmpWin.webContents.printToPDF({
+        printBackground: true,
+        pageSize: "A4",
+      });
+      fs.writeFileSync(outPath, pdfBuf);
+    } finally {
+      tmpWin.destroy();
+    }
+  });
+  captureService = new CaptureService(() => win);
   aiAssistant.on("change", (history) => {
     broadcastRenderer("assistant:changed", history);
     pushRemoteSync();

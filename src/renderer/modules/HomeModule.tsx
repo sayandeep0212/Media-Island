@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Play, Pause, Plus, Music2, CloudSun, Clipboard, Activity } from "lucide-react";
-import type { MediaSnapshot, ModuleId, SystemStatus } from "../types";
+import { Play, Pause, Plus, Music2, Clipboard, Activity, Bluetooth } from "lucide-react";
+import { WeatherVisual } from "../components/WeatherVisual";
+import type { BluetoothDevice, MediaSnapshot, ModuleId, SystemStatus } from "../types";
 
 const RingGauge: React.FC<{ value: number; label: string; color: string }> = ({
   value,
@@ -52,6 +53,7 @@ export const HomeModule: React.FC<{
   const [weather, setWeather] = useState<any>(null);
   const [clipState, setClipState] = useState<any>(null);
   const [screenSum, setScreenSum] = useState<any>(null);
+  const [btDevices, setBtDevices] = useState<BluetoothDevice[]>([]);
   const [quickNote, setQuickNote] = useState("");
   const unit: "c" | "f" = settings?.weatherUnit || "c";
   const fmtTemp = (c: number) => `${Math.round(unit === "f" ? (c * 9) / 5 + 32 : c)}°`;
@@ -63,6 +65,7 @@ export const HomeModule: React.FC<{
   useEffect(() => {
     window.island.clipboardGet().then(setClipState).catch(() => {});
     window.island.screentimeGet().then(setScreenSum).catch(() => {});
+    window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
   }, []);
 
   const addQuickNote = async (e: React.FormEvent) => {
@@ -139,17 +142,34 @@ export const HomeModule: React.FC<{
 
         {/* WEATHER CARD */}
         <div className="card card-interactive" onClick={() => onNavigate("weather")}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--muted)" }}>
-            <span>{weather?.locationName || "Weather"}</span>
-            <CloudSun size={14} color="#f59e0b" />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "var(--muted)" }}>
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {weather?.locationName || "Weather"}
+            </span>
+            <WeatherVisual
+              code={weather?.weatherCode}
+              windKph={weather?.windKph}
+              isDay={weather?.isDay ?? true}
+              size={28}
+            />
           </div>
-          <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
+          <div style={{ fontSize: 20, fontWeight: 700, marginTop: 2 }}>
             {weather ? fmtTemp(weather.currentTempC) : "--"}
           </div>
-          <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
-            {weather
-              ? `${weather.conditionLabel} · H:${fmtTemp(weather.highC)} L:${fmtTemp(weather.lowC)}`
-              : "Tap to configure"}
+          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>
+              {weather
+                ? `${weather.conditionLabel} · H:${fmtTemp(weather.highC)} L:${fmtTemp(weather.lowC)}`
+                : "Tap to configure"}
+            </span>
+            {btDevices.find((d) => d.connected) && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "#7dd3fc" }}>
+                <Bluetooth size={10} />
+                {btDevices.find((d) => d.connected)!.batteryPct >= 0
+                  ? `${btDevices.find((d) => d.connected)!.batteryPct}%`
+                  : "BT"}
+              </span>
+            )}
           </div>
         </div>
 
