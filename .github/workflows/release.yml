@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v2.0.0)'
+        description: 'Release Tag (e.g. v2.1.0)'
         required: false
-        default: 'v2.0.0'
+        default: 'v2.1.0'
 
 permissions:
   contents: write
@@ -109,7 +109,7 @@ jobs:
             $tag = "${{ github.event.inputs.tag_name }}"
           }
           if ($tag -eq "" -or $tag -eq "main" -or $tag -eq "master") {
-            $tag = "v2.0.0"
+            $tag = "v2.1.0"
           }
           Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
 

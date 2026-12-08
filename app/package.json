@@ -1,6 +1,6 @@
 {
   "name": "media-island",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Dynamic media controller, productivity notch, and remote for Windows and Mobile, by sayandeep0212",
   "main": "dist/main/main.js",
   "author": "sayandeep0212 <https://github.com/sayandeep0212>",
