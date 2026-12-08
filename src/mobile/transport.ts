@@ -457,6 +457,7 @@ export class RemoteTransport {
 
   async downloadSignedPath(pathname: string, filename: string, fallbackDataUrl?: string): Promise<void> {
     let blobUrl = "";
+    let signedUrl = "";
     try {
       if (this.config.lanUrl && this.config.pairingKey) {
         const ts = Date.now();
@@ -464,23 +465,28 @@ export class RemoteTransport {
           this.config.pairingKey,
           `http-v1|GET|${pathname}|${this.config.deviceId}|${ts}`
         );
-        const url = `${this.config.lanUrl}${pathname}?room=${encodeURIComponent(
+        signedUrl = `${this.config.lanUrl}${pathname}?room=${encodeURIComponent(
           this.config.room
         )}&deviceId=${encodeURIComponent(this.config.deviceId)}&token=${encodeURIComponent(
           this.config.token
         )}&ts=${ts}&sig=${sig}`;
-        const res = await fetch(url);
+        const res = await fetch(signedUrl);
         if (res.ok) {
           const blob = await res.blob();
           blobUrl = URL.createObjectURL(blob);
         }
       }
     } catch {
-      // fall through to fallbackDataUrl if LAN fetch unreachable from HTTPS page
+      // LAN fetch may be blocked by HTTPS mixed-content; fall through to fallbackDataUrl or direct open
     }
 
     const href = blobUrl || fallbackDataUrl;
-    if (!href) return;
+    if (!href) {
+      if (signedUrl) {
+        window.open(signedUrl, "_blank", "noopener");
+      }
+      return;
+    }
     const a = document.createElement("a");
     a.href = href;
     a.download = filename;
