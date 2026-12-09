@@ -5,6 +5,7 @@ interface WeatherVisualProps {
   windKph?: number;
   isDay?: boolean;
   size?: number;
+  animated?: boolean;
 }
 
 export function isRainCode(code = 0): boolean {
@@ -24,6 +25,7 @@ export const WeatherVisual: React.FC<WeatherVisualProps> = ({
   windKph = 0,
   isDay = true,
   size = 34,
+  animated = true,
 }) => {
   const rain = isRainCode(code);
   const snow = isSnowCode(code);
@@ -57,7 +59,7 @@ export const WeatherVisual: React.FC<WeatherVisualProps> = ({
       {/* DAY SUN */}
       {isDay && !rain && !snow && code !== 3 && (
         <g style={{ transformOrigin: "22px 21px" }}>
-          <g className="w-sun-spin" style={{ transformOrigin: "22px 21px" }}>
+          <g className={animated ? "w-sun-spin" : undefined} style={{ transformOrigin: "22px 21px" }}>
             {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
               <line
                 key={deg}
@@ -83,9 +85,9 @@ export const WeatherVisual: React.FC<WeatherVisualProps> = ({
             d="M27.5 11.5C22.4 11.5 18.2 15.7 18.2 20.8C18.2 25.9 22.4 30.1 27.5 30.1C29.4 30.1 31.1 29.5 32.5 28.6C28.3 28.1 25 24.6 25 20.3C25 16.4 27.7 13.1 31.3 12.1C30.1 11.7 28.8 11.5 27.5 11.5Z"
             fill="url(#wMoonGrad)"
           />
-          <circle cx="13" cy="13" r="1.4" fill="#fde68a" className="w-star" />
-          <circle cx="35" cy="14" r="1.2" fill="#e0f2fe" className="w-star" />
-          <circle cx="15" cy="27" r="1" fill="#bae6fd" className="w-star" />
+          <circle cx="13" cy="13" r="1.4" fill="#fde68a" className={animated ? "w-star" : undefined} />
+          <circle cx="35" cy="14" r="1.2" fill="#e0f2fe" className={animated ? "w-star" : undefined} />
+          <circle cx="15" cy="27" r="1" fill="#bae6fd" className={animated ? "w-star" : undefined} />
         </g>
       )}
 
@@ -101,9 +103,9 @@ export const WeatherVisual: React.FC<WeatherVisualProps> = ({
       {/* ANIMATED RAIN DROPS */}
       {rain && (
         <g>
-          <line x1="17" y1="33" x2="15" y2="39" stroke="#38bdf8" strokeWidth="2.3" strokeLinecap="round" className="w-rain-1" />
-          <line x1="24" y1="33" x2="22" y2="40" stroke="#60a5fa" strokeWidth="2.3" strokeLinecap="round" className="w-rain-2" />
-          <line x1="31" y1="33" x2="29" y2="39" stroke="#38bdf8" strokeWidth="2.3" strokeLinecap="round" className="w-rain-3" />
+          <line x1="17" y1="33" x2="15" y2="39" stroke="#38bdf8" strokeWidth="2.3" strokeLinecap="round" className={animated ? "w-rain-1" : undefined} />
+          <line x1="24" y1="33" x2="22" y2="40" stroke="#60a5fa" strokeWidth="2.3" strokeLinecap="round" className={animated ? "w-rain-2" : undefined} />
+          <line x1="31" y1="33" x2="29" y2="39" stroke="#38bdf8" strokeWidth="2.3" strokeLinecap="round" className={animated ? "w-rain-3" : undefined} />
           {thunder && (
             <polygon points="25,26 21,34 25,34 23,41 30,31 26,31" fill="#facc15" />
           )}
@@ -113,15 +115,15 @@ export const WeatherVisual: React.FC<WeatherVisualProps> = ({
       {/* SNOW FLAKES */}
       {snow && (
         <g>
-          <circle cx="17" cy="36" r="1.8" fill="#e2e8f0" className="w-rain-1" />
-          <circle cx="24" cy="38" r="1.8" fill="#f8fafc" className="w-rain-2" />
-          <circle cx="31" cy="35" r="1.8" fill="#e2e8f0" className="w-rain-3" />
+          <circle cx="17" cy="36" r="1.8" fill="#e2e8f0" className={animated ? "w-rain-1" : undefined} />
+          <circle cx="24" cy="38" r="1.8" fill="#f8fafc" className={animated ? "w-rain-2" : undefined} />
+          <circle cx="31" cy="35" r="1.8" fill="#e2e8f0" className={animated ? "w-rain-3" : undefined} />
         </g>
       )}
 
       {/* BLOWING WIND GUSTS (when wind is active or windy condition) */}
       {(windy || (!rain && !snow && code >= 45 && code <= 48)) && (
-        <g className="w-wind">
+        <g className={animated ? "w-wind" : undefined}>
           <path
             d="M8 36H27C29 36 30.5 34.6 30.5 33C30.5 31.4 29 30.2 27.3 30.2"
             stroke="#7dd3fc"

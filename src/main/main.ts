@@ -263,7 +263,10 @@ function resizeNotchWindow(width: number, height: number): void {
   if (cur.x === targetX && cur.y === targetY && cur.width === w && cur.height === h) {
     return;
   }
+  // Unlock resizable briefly so Windows DWM never clamps or drops programmatic bounds changes
+  win.setResizable(true);
   win.setBounds({ x: targetX, y: targetY, width: w, height: h }, false);
+  win.setResizable(false);
 }
 
 function broadcastRenderer(channel: string, payload: unknown): void {

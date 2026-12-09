@@ -161,10 +161,12 @@ export class BluetoothService {
   }
 
   async listDevices(force = false): Promise<BluetoothDevice[]> {
-    if (!force && Date.now() - this.lastRefreshAt < 10_000 && this.records.size > 0) {
+    if (!force && Date.now() - this.lastRefreshAt < 45_000 && this.lastRefreshAt > 0) {
       return this.sortedSnapshot();
     }
-    if (this.inFlight) return this.inFlight;
+    if (this.inFlight) {
+      return force ? this.inFlight : this.sortedSnapshot();
+    }
 
     this.inFlight = (async () => {
       try {
@@ -196,6 +198,13 @@ export class BluetoothService {
       return this.sortedSnapshot();
     })();
 
+    if (!force && this.records.size > 0) {
+      this.inFlight.finally(() => {
+        this.inFlight = null;
+      });
+      return this.sortedSnapshot();
+    }
+
     try {
       return await this.inFlight;
     } finally {
@@ -219,18 +228,33 @@ export class BluetoothService {
     });
   }
 
-  private scanWindowsPnputil(): Promise<BluetoothDevice[]> {
+  private execPnputil(args: string[]): Promise<string> {
     return new Promise((resolve) => {
       execFile(
         "pnputil.exe",
-        ["/enum-devices", "/properties"],
-        { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 7000 },
-        (_err, stdout) => {
-          if (!stdout) return resolve([]);
-          resolve(parsePnputilBluetoothOutput(stdout));
-        }
+        args,
+        { windowsHide: true, maxBuffer: 2 * 1024 * 1024, timeout: 4000 },
+        (_err, stdout) => resolve(stdout || "")
       );
     });
+  }
+
+  private async scanWindowsPnputil(): Promise<BluetoothDevice[]> {
+    // Fast targeted discovery without dumping /properties for every non-BT device on Windows
+    const [btRaw, mediaConnectedRaw] = await Promise.all([
+      this.execPnputil(["/enum-devices", "/class", "Bluetooth"]),
+      this.execPnputil(["/enum-devices", "/connected", "/class", "MEDIA"]),
+    ]);
+
+    const combined = `${btRaw}\n${mediaConnectedRaw}`;
+    const idMatches = combined.matchAll(/Instance ID:\s*((?:BTHENUM|BTHLE|BTHLEDevice)\\[^\r\n]+)/gi);
+    const uniqueIds = Array.from(new Set(Array.from(idMatches, (m) => m[1].trim()))).slice(0, 12);
+    if (uniqueIds.length === 0) return [];
+
+    const propChunks = await Promise.all(
+      uniqueIds.map((id) => this.execPnputil(["/enum-devices", "/instanceid", id, "/properties"]))
+    );
+    return parsePnputilBluetoothOutput(propChunks.join("\n\n"));
   }
 
   private scanLinuxBluetoothctl(): Promise<BluetoothDevice[]> {

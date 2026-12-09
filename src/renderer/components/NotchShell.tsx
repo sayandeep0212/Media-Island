@@ -161,12 +161,14 @@ export const NotchShell: React.FC = () => {
     window.island.getMediaSnapshot().then(setMediaSnap);
     window.island.getSystemStatus().then(setSystemStatus);
     window.island.timersGet().then(setTimersSnap);
-    window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
-    window.island.weatherGet(false).then(setHeaderWeather).catch(() => {});
+    const initExtras = window.setTimeout(() => {
+      window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
+      window.island.weatherGet(false).then(setHeaderWeather).catch(() => {});
+    }, 2800);
 
     const pollBt = window.setInterval(() => {
       window.island.listBluetoothDevices(false).then(setBtDevices).catch(() => {});
-    }, 15_000);
+    }, 60_000);
 
     const unsubs = [
       window.island.on("settings:changed", setSettings),
@@ -215,6 +217,7 @@ export const NotchShell: React.FC = () => {
     }, 450);
 
     return () => {
+      window.clearTimeout(initExtras);
       window.clearInterval(pollBt);
       window.clearTimeout(preloadTimer);
       unsubs.forEach((fn) => fn());
@@ -468,7 +471,7 @@ export const NotchShell: React.FC = () => {
             height: targetH,
             borderRadius: expanded ? 26 : 999,
           }}
-          transition={{ type: "spring", stiffness: 620, damping: 38, mass: 0.46 }}
+          transition={{ type: "spring", stiffness: 780, damping: 46, mass: 0.36 }}
           className={`notch-shell ${expanded ? "expanded-panel" : "collapsed-pill"}`}
           onClick={() => {
             if (!expanded) setExpanded(true);
@@ -635,7 +638,7 @@ export const NotchShell: React.FC = () => {
             </div>
           ) : (
             /* EXPANDED NOTCH WORKSPACE */
-            <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+            <div style={{ display: "flex", flexDirection: "column", width: EXPANDED_WIDTH - 2, height: EXPANDED_HEIGHT - 2 }}>
               {/* TOP HEADER (Draggable) */}
               <div
                 onPointerDown={startDragWindow}
@@ -646,11 +649,12 @@ export const NotchShell: React.FC = () => {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  gap: 8,
                   cursor: "grab",
                   flexShrink: 0,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
                   <span
                     style={{
                       width: 26,
@@ -662,11 +666,12 @@ export const NotchShell: React.FC = () => {
                       alignItems: "center",
                       justifyContent: "center",
                       color: "var(--accent)",
+                      flexShrink: 0,
                     }}
                   >
                     <ModuleIcon name={currentManifest.icon} size={14} />
                   </span>
-                  <div>
+                  <div style={{ minWidth: 0, whiteSpace: "nowrap" }}>
                     <div style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.1 }}>
                       {currentManifest.name}
                     </div>
@@ -676,7 +681,7 @@ export const NotchShell: React.FC = () => {
                   </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 5, position: "relative", flexShrink: 0 }}>
                   {headerWeather && (
                     <button
                       type="button"
@@ -700,6 +705,7 @@ export const NotchShell: React.FC = () => {
                         windKph={headerWeather.windKph}
                         isDay={headerWeather.isDay ?? true}
                         size={18}
+                        animated={false}
                       />
                       <span>{Math.round(headerWeather.currentTempC)}°</span>
                     </button>
